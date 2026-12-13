@@ -33,19 +33,18 @@ def report(reply,emit,entry):
     st=entry['status']
     if st=='sent':
         reply['sent']+=1
-        emit('BOOK_SENT',name+'  已复制到 KOReader。')
+        emit('BOOK_SENT',name)
     elif st=='same':
         reply['unchanged']+=1
-        emit('BOOK_SAME',name+'  已有相同副本。')
+        emit('BOOK_SAME',name)
     elif st=='conflict':
         reply['skipped']+=1
-        emit('BOOK_CONFLICT',name+'  已有不同内容的同名文件，未覆盖。请改名后再发。')
+        emit('BOOK_CONFLICT',name)
     else:
         reply['failed']+=1
         reason=entry.get('error') or entry.get('reason','')
         reason=reason if re.fullmatch(r'[a-zA-Z0-9_]{1,48}',reason) else 'KO_IO'
-        hint={'space':'Mac 临时空间不足或文档过大','missing':'未找到本地原件，请先在平板打开并下载文档','archive':'原生导出格式异常，PDF 可尝试带上手写批注','format':'无法识别原件格式','incomplete':'原件导出不完整','INK_MISSING':'未找到此 PDF，试着刷新书库','INK_EXPORT':'平板未能导出 PDF','KO_SPACE':'平板空间不足','KO_NAME':'文件名过长或含特殊字符','KO_FILE':'文件为空、被修改或不可读'}.get(reason,'请稍后重试')
-        emit('BOOK_FAILED',name+'  '+hint+' · '+reason)
+        emit('BOOK_FAILED',name,reason)
 
 def send_batch(db,addr,pw,reply,emit):
     jobs=pending(db)

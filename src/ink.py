@@ -25,7 +25,7 @@ _ITEM_ERRORS = {'INK_MISSING', 'INK_EXPORT', 'KO_NAME', 'KO_FILE', 'KO_IO'}
 def _render(addr, password, uid, root, result):
     folder = root / 'Exports'
 
-    def notice(code, text):
+    def notice(code, text, reason=None):
         if code == 'PULL_START':
             result['title'] = text
 

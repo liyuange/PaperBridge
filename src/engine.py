@@ -14,9 +14,13 @@ def folder(p):
         raise Stop('UNSAFE_FOLDER')
     p.mkdir(mode=0o700,parents=True,exist_ok=True)
 
-def emit(code, msg=''):
+def emit(code, msg='', reason=None):
     if code not in ('SSH_LOGIN_OK','SENDING','PULL_START','PULL_SKIPPED','ALREADY_SENT'):
-        reply['events'].append({'code':code,'text':str(msg)[:350]})
+        # Leave presentation to the UI so recorded events can switch languages.
+        entry = {'code':code, 'text':str(msg)[:350]}
+        if reason is not None and re.fullmatch(r'[A-Za-z0-9_]{1,48}', reason):
+            entry['reason'] = reason
+        reply['events'].append(entry)
         reply['events']=reply['events'][-32:]
 
 def list_items(c, ident=''):
@@ -153,6 +157,7 @@ def invoke(req):
         reply['ok']=True
     except Stop as e:
         reply['error']=str(e) if re.fullmatch(r'[A-Z0-9_]+',str(e)) else 'BRIDGE_ERROR'
+    except return_pdf._ExportError:reply['error']='IMPORT_HTTP_UNAVAILABLE'
     except ipaddress.AddressValueError:reply['error']='WIFI_IP_INVALID'
     except (OSError,sqlite3.Error):reply['error']='LOCAL_IO'
     except Exception as e:

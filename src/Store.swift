@@ -63,15 +63,15 @@ final class CredentialSession {
     }
 
     // Commit a typed password only after SSH authentication succeeded.
-    func accept(_ key:String, keep:Bool, saved:Bool) -> (saved:Bool, warning:String?) {
+    func accept(_ key:String, keep:Bool, saved:Bool) -> (saved:Bool, warning:Phrase?) {
         let unchanged=saved && current==key
         current=key
         if keep {
             if unchanged || write(key)==errSecSuccess {return (true,nil)}
-            return (false,"钥匙串未能保存新密码。本次运行会记住密码。")
+            return (false,Phrase("Keychain could not save the password. It will be kept for this session.", "钥匙串未能保存新密码。本次运行会记住密码。"))
         }
         if saved && !deleteSaved() {
-            return (false,"本次运行会记住密码。旧记录未能删除，请在「钥匙串访问」中检查 PaperBridge。")
+            return (false,Phrase("The old entry could not be removed. Check PaperBridge in Keychain Access. The new password is kept for this session.", "本次运行会记住密码。旧记录未能删除，请在「钥匙串访问」中检查 PaperBridge。"))
         }
         return (false,nil)
     }
@@ -89,7 +89,6 @@ struct Document:Codable,Identifiable,Hashable {
     let dir:Bool
     let size:Int?
 }
-struct Note:Decodable {let code:String;let text:String}
 struct Reply:Decodable {
     let ok,login,connected:Bool
     let sent,saved,skipped,failed,unchanged,waiting:Int
@@ -100,10 +99,10 @@ struct Reply:Decodable {
     let retryIDs:[String]
     let items:[Document]
 }
-struct Record:Identifiable {let id=UUID(); let when=Date(); let text:String; let icon:String; let warning:Bool}
+struct Record:Identifiable {let id=UUID(); var when=Date(); let text:Phrase; let icon:String; let warning:Bool}
 enum Page:Int,CaseIterable {
     case sync,books,library,test,settings
-    var name:String {["同步中心","KOReader","批注回传","休眠测试","连接设置"][rawValue]}
+    var name:Phrase {[Phrase("Sync", "同步中心"),Phrase(verbatim:"KOReader"),Phrase("Annotations", "批注回传"),Phrase("Sleep Test", "休眠测试"),Phrase("Connection", "连接设置")][rawValue]}
     var icon:String {["arrow.triangle.2.circlepath","books.vertical","square.and.arrow.down","moon.stars","gearshape"][rawValue]}
 }
 
@@ -136,6 +135,21 @@ enum Engine {
 }
 
 final class Store:ObservableObject {
+    private let languageDefaults: UserDefaults
+    var languageChanged: (() -> Void)?
+    @Published var language: InterfaceLanguage {
+        didSet {
+            guard language != oldValue else { return }
+            languageDefaults.set(language.rawValue, forKey: InterfaceLanguage.preferenceKey)
+            languageChanged?()
+        }
+    }
+
+    init(languageDefaults: UserDefaults = .standard) {
+        self.languageDefaults = languageDefaults
+        language = InterfaceLanguage.initial(in: languageDefaults)
+    }
+
     @Published var dropping=false
     @Published var confirmForget=false
     @Published var page:Page = .sync
@@ -147,8 +161,8 @@ final class Store:ObservableObject {
     @Published var online=false
     @Published var busy=false
     @Published var paused=false
-    @Published var headline="准备连接"
-    @Published var message="连接后可自动发送 PDF。"
+    @Published var headline=Phrase("Preparing to connect", "准备连接")
+    @Published var message=Phrase("Connect your tablet to send PDFs.", "连接后可自动发送 PDF。")
     @Published var issue=false
     @Published var queueCount=0
     @Published var koCount=0
@@ -161,8 +175,8 @@ final class Store:ObservableObject {
     @Published var koHasRemote=false
     @Published var koQuery=""
     @Published var koInk=false
-    @Published var koMessage="可直接传书，或从下方选择平板上已有的文档。"
-    @Published var koJob=""
+    @Published var koMessage=Phrase("Send books from your Mac or select a document below.", "可直接传书，或从下方选择平板上已有的文档。")
+    @Published var koJob:Phrase?
     @Published var copyingBooks=false
     @Published var autoBooks = prefs.bool(forKey:"autoBooks") {
         didSet {prefs.set(autoBooks,forKey:"autoBooks");needScan=true;bookTry=Date()}
@@ -184,8 +198,8 @@ final class Store:ObservableObject {
     @Published var stack=[Document]()
     @Published var loaded=false
     @Published var search=""
-    @Published var testState="未测试"
-    @Published var testInfo="在同一 Wi-Fi 下比较清醒和休眠两种状态。"
+    @Published var testState=Phrase("Ready to test", "未测试")
+    @Published var testInfo=Phrase("Compare Wi-Fi access while your tablet is awake and asleep.", "在同一 Wi-Fi 下比较清醒和休眠两种状态。")
     @Published var testSeconds=0
     @Published var testActive=false
     @Published var testUpload=false
@@ -212,16 +226,16 @@ final class Store:ObservableObject {
         timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self]_ in self?.tick()}
         if saved && !savedIP.isEmpty {
             paired=true
-            headline="准备就绪"
-            message="等待同步任务。"
+            headline=Phrase("Ready", "准备就绪")
+            message=Phrase("Waiting for files.", "等待同步任务。")
             run("verify")
         } else {page = .settings}
     }
-    func log(_ text:String,_ icon:String="checkmark.circle",warn:Bool=false) {
+    func log(_ text:Phrase,_ icon:String="checkmark.circle",warn:Bool=false) {
         logs.insert(Record(text:text,icon:icon,warning:warn),at:0)
         if logs.count>80 {logs.removeLast()}
     }
-    func alert(_ text:String) {
+    func alert(_ text:Phrase) {
         issue=true;message=text
         log(text,"exclamationmark.triangle",warn:true)
     }
@@ -230,7 +244,7 @@ final class Store:ObservableObject {
             guard !unsafe(url) else{throw CocoaError(.fileWriteNoPermission)}
             try fm.createDirectory(at:url,withIntermediateDirectories:true)
             NSWorkspace.shared.open(url)
-        } catch { alert("无法打开文件夹，请检查 Mac 上的目录权限。") }
+        } catch { alert(Phrase("Check this Mac’s folder permissions and try again.", "无法打开文件夹，请检查 Mac 上的目录权限。")) }
     }
     func unsafe(_ u:URL)->Bool {
         for f in [u,u.deletingLastPathComponent()] {
@@ -239,82 +253,82 @@ final class Store:ObservableObject {
         return false
     }
     func add(_ urls:[URL]) {
-        guard !unsafe(inbox) else {alert("收件夹不能使用符号链接。");return}
-        do {try fm.createDirectory(at:inbox,withIntermediateDirectories:true)} catch {alert("无法创建收件夹。");return}
+        guard !unsafe(inbox) else {alert(Phrase("The inbox cannot be a symbolic link.", "收件夹不能使用符号链接。"));return}
+        do {try fm.createDirectory(at:inbox,withIntermediateDirectories:true)} catch {alert(Phrase("Could not create the inbox.", "无法创建收件夹。"));return}
         var count=0
         for url in urls {
             guard url.pathExtension.lowercased()=="pdf", !url.lastPathComponent.hasPrefix("."),
                   let values=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
                   values.isRegularFile==true,values.isSymbolicLink != true,(values.fileSize ?? 0)<=100000000 else {
-                alert("请选用不超过 100 MB 的本地 PDF。");continue
+                alert(Phrase("Choose a local PDF up to 100 MB.", "请选用不超过 100 MB 的本地 PDF。"));continue
             }
             let dest=inbox.appendingPathComponent(url.lastPathComponent)
             if url.standardizedFileURL == dest.standardizedFileURL {needScan=true;continue}
-            guard !fm.fileExists(atPath:dest.path) else{alert("收件夹已有同名文件，已跳过 " + url.lastPathComponent);continue}
+            guard !fm.fileExists(atPath:dest.path) else{alert(Phrase("Already in your inbox · ", "收件夹已有同名文件，已跳过 ") + Phrase(verbatim:url.lastPathComponent));continue}
             let part=inbox.appendingPathComponent(".paperbridge-"+UUID().uuidString)
             do {
                 try fm.copyItem(at:url,to:part)
                 try fm.moveItem(at:part,to:dest)
                 count+=1
-            }catch{try? fm.removeItem(at:part);alert("无法添加 "+url.lastPathComponent)}
+            }catch{try? fm.removeItem(at:part);alert(Phrase("Could not add ", "无法添加 ") + Phrase(verbatim:url.lastPathComponent))}
         }
         if count>0 {
             needScan=true; nextTry=Date()
-            log("已加入收件夹 · "+String(count)+" 份 PDF","tray.and.arrow.down")
+            log(Phrase("PDFs added to Inbox · \(count)", "已加入收件夹 · \(count) 份 PDF"),"tray.and.arrow.down")
         }
     }
     func choose(){
         let panel=NSOpenPanel()
         panel.allowedContentTypes=[.pdf];panel.allowsMultipleSelection=true;panel.canChooseDirectories=false
-        panel.prompt="加入收件夹"
+        panel.prompt=language.text("Add to Inbox", "加入收件夹")
         if panel.runModal() == .OK {add(panel.urls)}
     }
     func chooseBooks(){
         let panel=NSOpenPanel()
         panel.allowedContentTypes=bookTypes.sorted().compactMap{UTType(filenameExtension:$0)}
         panel.allowsMultipleSelection=true;panel.canChooseDirectories=false
-        panel.prompt="加入 KOReader 收件夹"
+        panel.prompt=language.text("Add to KOReader Inbox", "加入 KOReader 收件夹")
         if panel.runModal() == .OK {addBooks(panel.urls)}
     }
     func addBooks(_ urls:[URL]){
         guard paired && !copyingBooks && !testActive else{return}
-        guard !unsafe(bookFolder) else{alert("KOReader 收件夹不能使用符号链接。");return}
+        guard !unsafe(bookFolder) else{alert(Phrase("The KOReader inbox cannot be a symbolic link.", "KOReader 收件夹不能使用符号链接。"));return}
         copyingBooks=true
-        koMessage="正在复制到 Mac 的 KOReader 收件夹…"
+        koMessage=Phrase("Copying to the KOReader inbox on this Mac…", "正在复制到 Mac 的 KOReader 收件夹…")
         DispatchQueue.global(qos:.userInitiated).async {
-            var count=0,errors=[String]()
+            var count=0,errors=[Phrase]()
             for url in urls {
                 guard url.isFileURL, bookTypes.contains(url.pathExtension.lowercased()),
                       !url.lastPathComponent.hasPrefix("."),url.lastPathComponent.utf8.count<=240,
                       let v=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
                       v.isRegularFile==true, v.isSymbolicLink != true,(v.fileSize ?? 0)>0 else{
-                    errors.append("格式、大小或文件名不符合要求 · "+url.lastPathComponent);continue
+                    errors.append(Phrase("Check the file type, size and name · ", "格式、大小或文件名不符合要求 · ") + Phrase(verbatim:url.lastPathComponent));continue
                 }
                 let dest=bookFolder.appendingPathComponent(url.lastPathComponent)
                 let part=bookFolder.appendingPathComponent(".copy-"+UUID().uuidString)
                 do {
                     try fm.createDirectory(at:bookFolder,withIntermediateDirectories:true)
                     if url.standardizedFileURL != dest.standardizedFileURL {
-                        if fm.fileExists(atPath:dest.path){errors.append("收件夹已有同名文件 · "+url.lastPathComponent);continue}
+                        if fm.fileExists(atPath:dest.path){errors.append(Phrase("Already in your inbox · ", "收件夹已有同名文件 · ") + Phrase(verbatim:url.lastPathComponent));continue}
                         try fm.copyItem(at:url,to:part)
                         try fm.moveItem(at:part,to:dest)
                     }
                     count+=1
                 }catch{
                     try? fm.removeItem(at:part)
-                    errors.append("无法复制 · "+url.lastPathComponent)
+                    errors.append(Phrase("Could not copy · ", "无法复制 · ") + Phrase(verbatim:url.lastPathComponent))
                 }
             }
             let n=count,problems=errors
             DispatchQueue.main.async {
                 self.copyingBooks=false
-                self.koMessage="已加入 \(n) 份文件。" + (self.autoBooks && !self.paused ? "联网后自动发送。":"请点「发送」开始传输。")
+                self.koMessage=Phrase("Files added · \(n). ", "已加入 \(n) 份文件。") + (self.autoBooks && !self.paused ? Phrase("They’ll be sent when connected.", "联网后自动发送。"):Phrase("Click Send to start.", "请点「发送」开始传输。"))
                 if n>0 {
-                    self.log("KOReader · "+self.koMessage,"books.vertical")
+                    self.log(Phrase(verbatim:"KOReader · ") + self.koMessage,"books.vertical")
                     self.needScan=true;self.bookTry=Date()
                 }
                 if let first=problems.first {
-                    self.koMessage=first+(problems.count>1 ? " 等 \(problems.count) 项。":"")
+                    self.koMessage=first+(problems.count>1 ? Phrase("  ·  \(problems.count) issues", " 等 \(problems.count) 项。"):Phrase(verbatim:""))
                     self.alert(self.koMessage)
                 }
             }
@@ -324,7 +338,7 @@ final class Store:ObservableObject {
         do {
             if enabled { try SMAppService.mainApp.register() }else{try SMAppService.mainApp.unregister()}
             if SMAppService.mainApp.status == .requiresApproval {SMAppService.openSystemSettingsLoginItems()}
-        }catch {alert("请将应用放入「应用程序」，再到系统设置的登录项中添加 PaperBridge。")}
+        }catch {alert(Phrase("Move PaperBridge to Applications, then add it under Login Items in System Settings.", "请将应用放入「应用程序」，再到系统设置的登录项中添加 PaperBridge。"))}
         loginItem=SMAppService.mainApp.status == .enabled
     }
     func clearSession() {
@@ -338,24 +352,24 @@ final class Store:ObservableObject {
         saved=false;prefs.set(false,forKey:"saved")
         paused=false;listing=[];stack=[];selected=[];logs=[]
         koSelection=[];nativeBooks=[];readerBooks=[];koHasRemote=false;koHasNative=false;koQuery="";koCount=0;koInk=false
-        headline="已断开";issue=false;message="Mac 已移除本应用保存的密码。平板原有设置保持不变。";page = .settings
-        if !credentials.deleteSaved() {alert("已断开，钥匙串记录未能删除。请在「钥匙串访问」中检查 PaperBridge。")}
+        headline=Phrase("Disconnected", "已断开");issue=false;message=Phrase("Password removed from this Mac. Tablet settings are unchanged.", "Mac 已移除本应用保存的密码。平板原有设置保持不变。");page = .settings
+        if !credentials.deleteSaved() {alert(Phrase("Disconnected. Check PaperBridge in Keychain Access to remove the saved password.", "已断开，钥匙串记录未能删除。请在「钥匙串访问」中检查 PaperBridge。"))}
     }
     func askRetry(_ name:String) {
         let a=NSAlert()
-        a.messageText="已确认平板没有这份文件？"
-        a.informativeText=name+"\n若已移动到其他文件夹，重试可能会生成副本。"
-        a.addButton(withTitle:"取消");a.addButton(withTitle:"确认重试")
+        a.messageText=language.text("Have you checked that this file is missing?", "已确认平板没有这份文件？")
+        a.informativeText=name+language.text("\nRetrying may create a duplicate if the file was moved to another folder.", "\n若已移动到其他文件夹，重试可能会生成副本。")
+        a.addButton(withTitle:language.text("Cancel", "取消"));a.addButton(withTitle:language.text("Retry", "确认重试"))
         if a.runModal() == .alertSecondButtonReturn {run("retry",file:name)}
     }
     func test() {
         guard koCanAct else{return}
         testActive=true;testWrite=testUpload
-        testState="正在检查清醒状态";testInfo="请让平板保持唤醒，并拔掉数据线。"
+        testState=Phrase("Checking the awake tablet", "正在检查清醒状态");testInfo=Phrase("Keep the tablet awake and unplug USB.", "请让平板保持唤醒，并拔掉数据线。")
         run("baseline")
     }
     func cancelTest() {
-        testActive=false;testSeconds=0;testState="已取消";testInfo="日常同步已恢复。";nextTry=Date()
+        testActive=false;testSeconds=0;testState=Phrase("Canceled", "已取消");testInfo=Phrase("Normal syncing has resumed.", "日常同步已恢复。");nextTry=Date()
     }
     func tick(){
         updateIcon?()
@@ -363,8 +377,8 @@ final class Store:ObservableObject {
         if testActive {
             testSeconds=max(0,Int(ceil(testDeadline.timeIntervalSinceNow)))
             if testSeconds==0 {
-                if testDeadline.timeIntervalSinceNow < -12 {cancelTest();testState="Mac 休眠打断了测试";return}
-                testState="正在重新连接";testInfo="请保持平板休眠，等待检测结束。"
+                if testDeadline.timeIntervalSinceNow < -12 {cancelTest();testState=Phrase("Mac sleep interrupted the test", "Mac 休眠打断了测试");return}
+                testState=Phrase("Reconnecting", "正在重新连接");testInfo=Phrase("Keep the tablet asleep until the test finishes.", "请保持平板休眠，等待检测结束。")
                 run(testWrite ? "sleep":"sleep_read")
             }
             return
@@ -394,26 +408,26 @@ final class Store:ObservableObject {
         if autoSend && queueCount>0 {run("send",automatic:true)}
         else if autoReturn && Date()>=nextPull {run("auto_pull",automatic:true)}
     }
-    func explain(_ code:String)->String {
+    func explain(_ code:String)->Phrase {
         switch code {
-        case "AUTH":return "平板未接受 SSH 密码，请重新输入。"
-        case "HOST_KEY":return "设备密钥不匹配或未配对。已停止连接，请先通过 USB 核对平板身份。"
-        case "NO_PASSWORD":return "无法读取钥匙串，请在连接设置中重新验证。"
-        case "IMPORT_HTTP_UNAVAILABLE","IMPORT_ADDRESS_ABSENT":return "请接回 USB，在平板存储设置里打开 USB web interface，再拔线重试。"
-        case "WIFI_IP_INVALID","WLAN_IP_MISMATCH","SSH_ADDRESS_MISMATCH":return "请核对平板的 Wi-Fi 地址。"
-        case "USB_CONNECTED":return "休眠测试需先拔下 USB 线。"
-        case "ALREADY_RUNNING":return "旧版同步脚本仍在运行，请先在终端按 Ctrl+C 结束。"
-        case "LAN_ACCESS":return "请在 Mac 系统设置的「隐私与安全性 → 本地网络」允许纸桥访问局域网，再重试。"
-        case "OFFLINE","SSH_REFUSED","SSH_NO_LOGIN_REPLY","SSH_DISCONNECTED","SSH_TIMEOUT":return "平板可能正在休眠。请确认两台设备在同一 Wi-Fi，地址正确且无线 SSH 已开启。"
-        case "KO_DIR":return "请先在平板上创建 /home/root/books 目录，不支持符号链接。"
-        case "KO_SPACE":return "平板可用空间不足，请先释放空间再重试。"
-        case "KO_NAME","KO_FILE":return "请检查文件名、格式和内容，等待下载完成后再发。"
-        case "KO_IO":return "平板未能读写 books。请核对可用空间和连接。"
-        case "LIST_TOO_LARGE":return "书库条目过多，本次读取未完成。"
-        case "BAD_SELECTION":return "请刷新书库并选择 1 至 100 份文档。"
-        case "LOCAL_IO":return "无法读写本地文件或启动组件，请检查目录权限。"
-        case "SLEEP_UNCERTAIN":return "未确认测试页是否到达，请查看 My files。不会自动重发。"
-        default:return "操作没有完成，请检查连接。错误码 "+code
+        case "AUTH":return Phrase("The tablet rejected the SSH password. Enter it again.", "平板未接受 SSH 密码，请重新输入。")
+        case "HOST_KEY":return Phrase("SSH host key missing or changed. Connection stopped. Verify your tablet over USB first.", "设备密钥不匹配或未配对。已停止连接，请先通过 USB 核对平板身份。")
+        case "NO_PASSWORD":return Phrase("Keychain access failed. Reconnect in Connection settings.", "无法读取钥匙串，请在连接设置中重新验证。")
+        case "IMPORT_HTTP_UNAVAILABLE","IMPORT_ADDRESS_ABSENT":return Phrase("Connect USB and enable USB web interface in Storage on your tablet. Unplug USB and try again.", "请接回 USB，在平板存储设置里打开 USB web interface，再拔线重试。")
+        case "WIFI_IP_INVALID","WLAN_IP_MISMATCH","SSH_ADDRESS_MISMATCH":return Phrase("Check the tablet’s Wi-Fi address.", "请核对平板的 Wi-Fi 地址。")
+        case "USB_CONNECTED":return Phrase("Unplug USB before starting the sleep test.", "休眠测试需先拔下 USB 线。")
+        case "ALREADY_RUNNING":return Phrase("Another sync is running. Wait for it to finish or stop the older script in Terminal.", "旧版同步脚本仍在运行，请先在终端按 Ctrl+C 结束。")
+        case "LAN_ACCESS":return Phrase("Allow PaperBridge under System Settings → Privacy & Security → Local Network, then retry.", "请在 Mac 系统设置的「隐私与安全性 → 本地网络」允许纸桥访问局域网，再重试。")
+        case "OFFLINE","SSH_REFUSED","SSH_NO_LOGIN_REPLY","SSH_DISCONNECTED","SSH_TIMEOUT":return Phrase("Wake your tablet. Check its address, wireless SSH and that both devices are on the same Wi-Fi.", "平板可能正在休眠。请确认两台设备在同一 Wi-Fi，地址正确且无线 SSH 已开启。")
+        case "KO_DIR":return Phrase("Create /home/root/books on the tablet first. Symbolic links are unsupported.", "请先在平板上创建 /home/root/books 目录，不支持符号链接。")
+        case "KO_SPACE":return Phrase("Free up storage on the tablet and retry.", "平板可用空间不足，请先释放空间再重试。")
+        case "KO_NAME","KO_FILE":return Phrase("Check the filename and format. Wait for the download to finish.", "请检查文件名、格式和内容，等待下载完成后再发。")
+        case "KO_IO":return Phrase("Cannot access books. Check the connection and available storage.", "平板未能读写 books。请核对可用空间和连接。")
+        case "LIST_TOO_LARGE":return Phrase("Too many library entries to load at once.", "书库条目过多，本次读取未完成。")
+        case "BAD_SELECTION":return Phrase("Reload the library and select 1 to 100 documents.", "请刷新书库并选择 1 至 100 份文档。")
+        case "LOCAL_IO":return Phrase("Check local folder permissions and the system Python installation.", "无法读写本地文件或启动组件，请检查目录权限。")
+        case "SLEEP_UNCERTAIN":return Phrase("Check My files for the test page. It won’t be sent again automatically.", "未确认测试页是否到达，请查看 My files。不会自动重发。")
+        default:return Phrase("Check the connection and retry. Error code ", "操作没有完成，请检查连接。错误码 ") + Phrase(verbatim:code)
         }
     }
     func run(_ what:String,automatic:Bool=false,file:String="",folderID:String?=nil) {
@@ -426,13 +440,13 @@ final class Store:ObservableObject {
         busy=true
         let secret=credentials.resolve(what,draft:password,saved:saved)
         if what != "status" && secret.isEmpty {
-            testActive=false;clearSession();page = .settings;headline="等待授权"
+            testActive=false;clearSession();page = .settings;headline=Phrase("Waiting for access", "等待授权")
             alert(explain("NO_PASSWORD"));busy=false;return
         }
         let mode=pairing ? "verify" : what
         let isKO=what.hasPrefix("ko_")
         if isKO {
-            koJob=["ko_catalog":"正在读取 My files…","ko_ls":"正在读取 books…","ko_copy":"正在复制原件…","ko_ink":"正在生成带笔迹的 PDF…","ko_send":"正在发送到 KOReader…"][what] ?? ""
+            koJob=["ko_catalog":Phrase("Loading My files…", "正在读取 My files…"),"ko_ls":Phrase("Loading books…", "正在读取 books…"),"ko_copy":Phrase("Copying originals…", "正在复制原件…"),"ko_ink":Phrase("Rendering PDFs with handwriting…", "正在生成带笔迹的 PDF…"),"ko_send":Phrase("Sending to KOReader…", "正在发送到 KOReader…")][what]
         }
         let req:[String:Any]=["mode":mode,"ip":addr,"password":secret,"folder":folderID ?? selectedFolder,"ids":Array(isKO ? koSelection : selected),"file":file]
         let keep=remember
@@ -442,14 +456,14 @@ final class Store:ObservableObject {
             let result=Engine.execute(req)
             DispatchQueue.main.async { [weak self] in
                 guard let s=self else{return}
-                defer {s.busy=false;s.testingNow=false;s.koJob=""}
+                defer {s.busy=false;s.testingNow=false;s.koJob=nil}
                 guard let r=result else{
-                    s.nextTry=Date().addingTimeInterval(120);s.bookTry=s.nextTry;if s.testActive {s.testState="测试中断";s.testInfo="本地同步组件没有响应，请检查系统 Python。"};s.testActive=false
-                    s.alert("同步组件没有返回结果。请确认系统的 /usr/bin/python3 可用。")
+                    s.nextTry=Date().addingTimeInterval(120);s.bookTry=s.nextTry;if s.testActive {s.testState=Phrase("Test interrupted", "测试中断");s.testInfo=Phrase("The sync engine did not respond. Check the system Python installation.", "本地同步组件没有响应，请检查系统 Python。")};s.testActive=false
+                    s.alert(Phrase("No response from the sync engine. Check that /usr/bin/python3 is available.", "同步组件没有返回结果。请确认系统的 /usr/bin/python3 可用。"))
                     return
                 }
                 s.queueCount=r.waiting;s.held=r.held;s.koCount=r.bookWaiting
-                var keychainWarning:String?
+                var keychainWarning:Phrase?
                 let invalidSession=["AUTH","HOST_KEY","WLAN_IP_MISMATCH","SSH_ADDRESS_MISMATCH"].contains(r.error)
                 if pairing && r.login && !invalidSession {
                     s.savedIP=addr;s.draftIP=addr;prefs.set(addr,forKey:"ip")
@@ -457,14 +471,14 @@ final class Store:ObservableObject {
                     let outcome=s.credentials.accept(key,keep:keep,saved:s.saved)
                     s.saved=outcome.saved;prefs.set(outcome.saved,forKey:"saved")
                     keychainWarning=outcome.warning
-                    s.log(s.saved ? "已验证平板，密码保存在本机钥匙串。":"已验证平板，仅在本次运行中记住密码。","lock.fill")
+                    s.log(s.saved ? Phrase("Tablet verified. Password saved in Keychain.", "已验证平板，密码保存在本机钥匙串。"):Phrase("Tablet verified. Password kept for this session only.", "已验证平板，仅在本次运行中记住密码。"),"lock.fill")
                     s.needScan=true
                     if r.ok {s.page = .sync}
                 }
-                for e in r.events where !e.text.isEmpty {
-                    let warned=["BOOK_FAILED","BOOK_CONFLICT","PULL_FAILED","REVIEW","PULL_MISSING","SKIP_SIZE","SKIP_NAME","SKIP_INCOMPLETE","SKIP_TITLE"].contains(e.code)
+                for e in r.events {
+                    let warned=["BOOK_FAILED","BOOK_CONFLICT","PULL_FAILED","REVIEW","PULL_MISSING","SKIP_SIZE","SKIP_NAME","SKIP_INCOMPLETE","SKIP_TITLE","SKIP_VERSION"].contains(e.code)
                     let symbol=warned ? "exclamationmark.circle":(e.code=="PULL_SAVED" ? "arrow.down.circle":"arrow.up.circle")
-                    s.log(e.text,symbol,warn:warned)
+                    s.log(e.phrase,symbol,warn:warned)
                 }
                 if what=="status" {
                     if !r.ok && !s.issue {s.alert(s.explain(r.error))}
@@ -472,7 +486,7 @@ final class Store:ObservableObject {
                 }
                 if r.ok {
                     if r.connected {s.online=true;s.lastSuccess=Date()}
-                    s.issue=false;if r.connected {s.headline="连接正常"}
+                    s.issue=false;if r.connected {s.headline=Phrase("Connected", "连接正常")}
                     if isKO {
                         s.bookDelay=15;s.bookTry=Date().addingTimeInterval(r.bookWaiting>0 ? 4:0)
                     }else{s.backoff=15;s.nextTry=Date().addingTimeInterval(r.waiting>0 ? 6:0)}
@@ -480,63 +494,63 @@ final class Store:ObservableObject {
                     switch what {
                     case "ko_ls":
                         s.readerBooks=r.items;s.koHasRemote=true;s.koQuery=""
-                        s.koMessage="books 及其副本目录中有 \(r.items.count) 份文件。"
+                        s.koMessage=Phrase("Files in books and its subfolders · \(r.items.count)", "books 及其副本目录中有 \(r.items.count) 份文件。")
                         s.message=s.koMessage
                     case "ko_catalog":
                         s.nativeBooks=r.items;s.koHasNative=true;s.koSelection=[];s.koQuery="";s.koInk=false
-                        s.koMessage="从 My files 读取了 \(r.items.count) 份文档。"
+                        s.koMessage=Phrase("Documents in My files · \(r.items.count)", "从 My files 读取了 \(r.items.count) 份文档。")
                         s.message=s.koMessage
                     case "ko_send","ko_copy","ko_ink":
                         let dest=what=="ko_ink" ? "books/Annotated":what=="ko_copy" ? "books/My files":"books"
-                        var line="\(dest)  ·  新增 \(r.sent) 份"
-                        if r.unchanged>0 {line+="，已有 \(r.unchanged) 份"}
-                        if r.skipped>0 {line+="，同名跳过 \(r.skipped) 份"}
-                        if r.failed>0 {line+="，失败 \(r.failed) 份"}
-                        if r.sent+r.unchanged+r.skipped+r.failed==0 {line="没有待传新书。"}
+                        var line=Phrase("\(dest)  ·  Added \(r.sent)", "\(dest)  ·  新增 \(r.sent) 份")
+                        if r.unchanged>0 {line+=Phrase("  ·  Already there \(r.unchanged)", "，已有 \(r.unchanged) 份")}
+                        if r.skipped>0 {line+=Phrase("  ·  Name conflicts \(r.skipped)", "，同名跳过 \(r.skipped) 份")}
+                        if r.failed>0 {line+=Phrase("  ·  Failed \(r.failed)", "，失败 \(r.failed) 份")}
+                        if r.sent+r.unchanged+r.skipped+r.failed==0 {line=Phrase("No new books to send.", "没有待传新书。")}
                         if what != "ko_send" {s.koSelection=Set(r.retryIDs)}
                         if r.sent>0 || r.unchanged>0 {s.readerBooks=[];s.koHasRemote=false}
                         s.koMessage=line;s.message=line
                         s.issue=r.failed+r.skipped>0
                         if s.issue,let detail=r.events.first(where:{["BOOK_FAILED","BOOK_CONFLICT"].contains($0.code)}) {
-                            s.message=detail.text
+                            s.message=detail.phrase
                         }
                         s.log(line,"books.vertical",warn:s.issue)
                     case "baseline":
                         s.testSeconds=75;s.testDeadline=Date().addingTimeInterval(75)
-                        s.testState="现在请让平板休眠";s.testInfo="轻按电源键，确认显示休眠画面再合盖。保持 Mac 唤醒。"
-                        s.message="基准检查通过，已断开 SSH。";s.log(s.message,"moon")
+                        s.testState=Phrase("Put your tablet to sleep now", "现在请让平板休眠");s.testInfo=Phrase("Press the power button. Wait for the sleep screen before closing the cover. Keep your Mac awake.", "轻按电源键，确认显示休眠画面再合盖。保持 Mac 唤醒。")
+                        s.message=Phrase("Awake check passed. SSH disconnected.", "基准检查通过，已断开 SSH。");s.log(s.message,"moon")
                         NSSound.beep()
                     case "sleep","sleep_read":
-                        s.testActive=false;s.testState=what=="sleep" ? "已确认新测试页":"成功读取书库"
-                        s.testInfo=what=="sleep" ? "新连接已完成上传并核对文档 ID。若平板全程保持休眠，此次休眠收件成功。":"新连接可以读取书库。此次没有发送文件。"
+                        s.testActive=false;s.testState=what=="sleep" ? Phrase("Test page received", "已确认新测试页"):Phrase("Library reached", "成功读取书库")
+                        s.testInfo=what=="sleep" ? Phrase("A new connection uploaded the test page and verified its ID. If the tablet stayed asleep, it received the page in sleep mode.", "新连接已完成上传并核对文档 ID。若平板全程保持休眠，此次休眠收件成功。"):Phrase("A new connection read the library. No files were sent.", "新连接可以读取书库。此次没有发送文件。")
                         s.message=s.testState;s.log(s.message,"moon.stars")
                     case "list":
                         s.listing=r.items;s.loaded=true;s.selected=[];s.search=""
-                        s.message="已读取当前目录。"
+                        s.message=Phrase("Folder loaded.", "已读取当前目录。")
                     case "pull","auto_pull","fetch","refresh":
-                        s.message="发送 \(r.sent) 份，回传 \(r.saved) 份，跳过 \(r.unchanged + r.skipped) 份。"
-                        if r.failed>0{s.issue=true;s.message+=" 另有 \(r.failed) 份回传失败。"}
+                        s.message=Phrase("Sent \(r.sent)  ·  Exported \(r.saved)  ·  Skipped \(r.unchanged + r.skipped)", "发送 \(r.sent) 份，回传 \(r.saved) 份，跳过 \(r.unchanged + r.skipped) 份。")
+                        if r.failed>0{s.issue=true;s.message+=Phrase("  ·  Export failures \(r.failed)", " 另有 \(r.failed) 份回传失败。")}
                         if !automatic || r.saved>0 || r.failed>0 {s.log(s.message,"arrow.down.doc",warn:s.issue)}
                         if what=="fetch" {s.selected=[]}
                     case "send","retry":
-                        s.message="新增 \(r.sent) 份 PDF，跳过 \(r.skipped) 份。"
-                        if !r.held.isEmpty {s.message+=" 有未确认记录，请检查平板。";s.issue=true}
-                        if r.sent==0 && r.skipped==0 && !automatic && r.held.isEmpty {s.message="没有等待发送的新文件。"}
+                        s.message=Phrase("PDFs added \(r.sent)  ·  Skipped \(r.skipped)", "新增 \(r.sent) 份 PDF，跳过 \(r.skipped) 份。")
+                        if !r.held.isEmpty {s.message+=Phrase("  Check the tablet for unconfirmed uploads.", " 有未确认记录，请检查平板。");s.issue=true}
+                        if r.sent==0 && r.skipped==0 && !automatic && r.held.isEmpty {s.message=Phrase("No new files to send.", "没有等待发送的新文件。")}
                     default:
-                        s.message="已确认无线书库可用。"
+                        s.message=Phrase("Connected to the library over Wi-Fi.", "已确认无线书库可用。")
                         s.log(s.message,"wifi")
                     }
                     if let warning=keychainWarning {s.alert(warning)}
                 } else {
-                    s.online=false;s.headline="等待连接"
+                    s.online=false;s.headline=Phrase("Waiting to connect", "等待连接")
                     let reason=s.explain(r.error)
                     if invalidSession {
                         s.clearSession();s.page = .settings
                     }
                     if s.testActive {
                         s.testActive=false
-                        s.testState=what=="baseline" ? "清醒时未连通":"本次没有确认休眠接收"
-                        s.testInfo=reason+"  "+r.error
+                        s.testState=what=="baseline" ? Phrase("Awake check failed", "清醒时未连通"):Phrase("Sleep test inconclusive", "本次没有确认休眠接收")
+                        s.testInfo=reason + Phrase(verbatim:"  "+r.error)
                     }
                     if what=="auto_pull" {s.nextPull=Date().addingTimeInterval(120)}
                     if isKO {
@@ -544,7 +558,7 @@ final class Store:ObservableObject {
                         s.bookTry=Date().addingTimeInterval(s.bookDelay);s.bookDelay=min(90,s.bookDelay*2)
                     }else{s.nextTry=Date().addingTimeInterval(s.backoff);s.backoff=min(90,s.backoff*2)}
                     if !automatic || s.message != reason {s.alert(reason)}
-                    if let warning=keychainWarning {s.alert(reason+" "+warning)}
+                    if let warning=keychainWarning {s.alert(reason + Phrase(verbatim:" ") + warning)}
                 }
             }
         }

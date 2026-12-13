@@ -54,7 +54,7 @@ class ReturnTests(unittest.TestCase):
         self.addCleanup(self.no_net.stop)
 
     def pull(self,force=False,ids=None):
-        return m.pull(self.conn,self.db,self.folder,force,lambda c,t:self.notes.append((c,t)),ids)
+        return m.pull(self.conn,self.db,self.folder,force,lambda *event:self.notes.append(event),ids)
     def files(self):
         return list(self.folder.glob('*.pdf'))
     def test_auto_change_duplicate_manual(self):
@@ -75,6 +75,11 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(a.read_bytes(),sample)
         self.assertEqual(self.pull(True)['skipped'],1)
         self.assertEqual(len(self.files()),2)
+    def test_export_reason_is_separate_from_the_title(self):
+        self.conn.code=404
+        self.assertEqual(self.pull()['failed'],1)
+        self.assertIn(('PULL_FAILED','论文','EXPORT_HTTP_404'),self.notes)
+
     def test_manually_selected(self):
         self.assertEqual(self.pull(True,['foreign','foreign','../myid'])['saved'],1)
         self.assertEqual(self.conn.exports,['foreign'])

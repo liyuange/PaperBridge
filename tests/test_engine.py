@@ -215,6 +215,12 @@ class BackendTests(unittest.TestCase):
         self.assertFalse(self.tablet.posts)
         self.assertFalse(list(self.outbox.iterdir()))
 
+    def test_activity_is_language_neutral(self):
+        self.write('论文  已确认.pdf')
+        result=self.invoke('send')
+        self.assertIn({'code':'IMPORTED','text':'论文  已确认.pdf'},result['events'])
+        self.assertTrue(all('reason' not in note for note in result['events']))
+
     def test_no_default_device(self):
         for data in ({}, {'ip': ''}):
             reply=e.invoke({'mode':'verify', **data})

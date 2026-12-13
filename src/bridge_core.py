@@ -148,7 +148,7 @@ class Connection:
                 answer = line.strip()
                 if answer == b'RM2_LOGIN_OK':
                     self.logged_in = True
-                    event('SSH_LOGIN_OK','已登录平板，正在核对网络地址。')
+                    event('SSH_LOGIN_OK','')
                     continue
                 if answer == b'WRONG_PEER':
                     raise Stop('SSH_ADDRESS_MISMATCH')
@@ -270,19 +270,19 @@ def read_pdf(path):
     file_name=unicodedata.normalize('NFC',path.stem.strip())+'.pdf'
     if (not path.stem.strip() or len(file_name.encode('utf-8','replace'))>240
         or not file_name.isprintable() or '/' in file_name or '\\' in file_name):
-        event('SKIP_NAME','请简化文件名后重试。')
+        event('SKIP_NAME','')
         return None
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as file:
         meta=os.fstat(fd)
         if not stat.S_ISREG(meta.st_mode) or meta.st_size==0 or meta.st_size>LIMIT:
-            event('SKIP_SIZE',safe_name(path.name)+'  仅支持非空、最大 100 MB 的 PDF。')
+            event('SKIP_SIZE',safe_name(path.name))
             return None
         data=file.read(LIMIT+1)
         if signature(meta)!=signature(os.fstat(fd)) or len(data)!=meta.st_size:
             return None
     if b'%PDF-' not in data[:1024] or b'%%EOF' not in data[-4096:]:
-        event('SKIP_INCOMPLETE',safe_name(path.name)+'  请检查下载是否完整。')
+        event('SKIP_INCOMPLETE',safe_name(path.name))
         return None
     return file_name, data
 
@@ -298,10 +298,10 @@ def sync_one(conn,db,path,retry=False):
         event('ALREADY_SENT',name)
         return 'known'
     if old and not retry:
-        event('REVIEW',name+'  上次未确认。请先检查平板，再决定是否重发。')
+        event('REVIEW',name)
         return 'pending'
     if db.execute('SELECT 1 FROM deliveries WHERE title=? AND digest!=?',(title,digest)).fetchone():
-        event('SKIP_TITLE',name+'  旧版本有记录。若要新增版本，请另取文件名。')
+        event('SKIP_VERSION',name)
         return 'skip'
     boundary='rm2'+secrets.token_hex(16)
     quoted=name.replace('"',r'\"')
@@ -312,7 +312,7 @@ def sync_one(conn,db,path,retry=False):
     # Listing the root selects it for the subsequent native upload.
     before=conn.docs()
     if any(title_key(row[0])==title for row in before.values()):
-        event('SKIP_TITLE',name+'  My files 已有同名条目，不覆盖。')
+        event('SKIP_TITLE',name)
         return 'skip'
     # Commit before sending. A lost response or interrupt must not cause a
     # second POST after restart, even if the tablet moved the document.
@@ -325,7 +325,7 @@ def sync_one(conn,db,path,retry=False):
         if code not in (200,201):
             event('UPLOAD_HTTP_'+str(code),name)
     except (Stop,OSError,http.client.HTTPException):
-        event('RECHECK','上传回执缺失，正在只读核对。')
+        event('RECHECK','')
     for delay in (0.5,1,2,3,4):
         time.sleep(delay)
         try:
@@ -339,9 +339,9 @@ def sync_one(conn,db,path,retry=False):
             with db:
                 db.execute("UPDATE deliveries SET outcome='done',remote_id=?,changed=CURRENT_TIMESTAMP WHERE digest=?",
                            (new[0],digest))
-            event('IMPORTED',name+'  已在 My files 确认。')
+            event('IMPORTED',name)
             return 'sent'
-    event('REVIEW',name+'  未确认，已阻止自动重发。请检查 My files。')
+    event('REVIEW',name)
     return 'pending'
 
 def scan(folder):

@@ -13,6 +13,12 @@ app="$stage/PaperBridge.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Engine"
 /usr/bin/swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$PWD/swift-cache" src/*.swift -o "$app/Contents/MacOS/PaperBridge"
 cp -X src/Info.plist "$app/Contents/"
+for lang in en zh-Hans; do
+    dest="$app/Contents/Resources/$lang.lproj"
+    mkdir -p "$dest"
+    cp -X "src/$lang.lproj/InfoPlist.strings" "$dest/"
+    /usr/bin/plutil -lint "$dest/InfoPlist.strings"
+done
 /usr/bin/swiftc -swift-version 5 -module-cache-path "$PWD/swift-cache" art/icon.swift -o "$stage/icon"
 "$stage/icon" "$stage"
 cp -X "$stage/PaperBridge.icns" LICENSE "$app/Contents/Resources/"

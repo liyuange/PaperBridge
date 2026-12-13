@@ -15,11 +15,18 @@ Start with [the setup guide](README.md) to see which parts depend on a specific 
 ./tests/smoke.sh
 ```
 
+## Languages and screenshots
+
+Keep English and Simplified Chinese text together in the Swift views and store. For transfer events, send a stable code and the original filename from Python and add both translations in `src/Language.swift`. This lets existing activity entries change languages without modifying document titles.
+
+Run `./tests/preview.sh` on a Mac to render all five pages in both languages with sample data. Use `build/en-sync.png` and `build/en-books.png` for `docs/sync.png` and `docs/koreader.png`. The renderer opens no tablet connection and never starts the sync timer.
+
 ## Where to work
 
 | Area | Files |
 | --- | --- |
 | Window, menu bar, connection settings and session | `src/main.swift`, `src/Views.swift`, `src/Store.swift` |
+| Language preferences, activity messages and system prompts | `src/Language.swift`, `src/*.lproj/InfoPlist.strings` |
 | Request routing, SSH handoff and PDF imports | `src/engine.py`, `src/handoff.py`, `src/askpass`, `src/bridge_core.py` |
 | Annotated PDF snapshots | `src/return_pdf.py` |
 | KOReader jobs, original document packages and rendered copies | `src/ko_tasks.py`, `src/books.py`, `src/shelf.py`, `src/ink.py` |

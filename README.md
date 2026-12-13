@@ -2,13 +2,15 @@
 
 [中文使用指南](docs/guide.zh-CN.md) · [Build](#build-on-a-mac) · [Pair your tablet](#pair-your-tablet) · [Security](SECURITY.md)
 
-Send a PDF from your Mac to **reMarkable 2**, write on it, then bring the annotated PDF back over Wi-Fi. PaperBridge is a native macOS menu bar app. Transfers run over your local network without a Connect subscription. The app interface is currently in Simplified Chinese.
+Send a PDF from your Mac to **reMarkable 2**, write on it, then bring the annotated PDF back over Wi-Fi. PaperBridge is a native macOS menu bar app. Transfers run over your local network without a Connect subscription.
 
 You can also copy a book from **My files** into **KOReader** by title. For a PDF, choose the original or a copy with your handwritten notes.
 
-![PaperBridge’s KOReader tab showing a sample document selected for copying](docs/koreader.png)
+![The Sync tab with the PDF drop area, local folders and a history of transfers over Wi-Fi](docs/sync.png)
 
-*Demo library with fictional titles and an example address.*
+*The screenshots use sample documents and an example network address.*
+
+**Language** · Use the globe menu at the bottom of the sidebar to switch between **English** and **简体中文**. You can switch before pairing or during a transfer. PaperBridge starts in Simplified Chinese if Chinese is the first language on your Mac, and in English otherwise. It remembers your choice.
 
 ## What gets copied
 
@@ -55,27 +57,29 @@ The script compiles Swift, renders the icon from source, bundles the Python engi
    ```
 
 4. Enable **USB web interface** in the tablet's Storage settings. Check that [the USB library](http://10.11.99.1) loads, close that browser page, then unplug USB. Keep the tablet awake for the first transfer.
-5. In **连接设置** (Connection), enter the tablet's Wi-Fi IPv4 address and SSH password. Click **连接平板** (Connect). The optional Keychain setting saves the password on this Mac. A successful Keychain read is reused during the current session. Quit with **⌘Q** to end the session.
+5. In **Connection**, enter the tablet's Wi-Fi IPv4 address and SSH password. Click **Connect**. The optional Keychain setting saves the password on this Mac. A successful Keychain read is reused during the current session. Quit with **⌘Q** to end the session.
 
 To switch off wireless SSH later, reconnect over USB and run `ssh -F /dev/null -o StrictHostKeyChecking=yes root@10.11.99.1 rm-ssh-over-wlan off`. Quitting PaperBridge does not change the tablet’s network settings. See the [community SSH guide](https://remarkable.guide/guide/access/ssh.html) and [reMarkable's file transfer documentation](https://support.remarkable.com/articles/Knowledge/Importing-and-exporting-files) for background.
 
 ## Try a round trip
 
-1. Under **同步中心** (Sync), drop a small PDF, then click **立即发送** (Send now). Native uploads are limited to 100 MB per PDF.
+1. Under **Sync**, drop a small PDF, then click **Send Now**. Native uploads are limited to 100 MB per PDF.
 2. Open the PDF in My files, write on it and close it to save the ink.
-3. In **批注回传** (Annotations), click **回传已发送文件** (Export sent PDFs), then **打开回传目录** (Open folder). To export an existing PDF from another folder, use **读取书库** (Browse library).
+3. In **Annotations**, click **Export Sent PDFs**, then **Open Folder**. To export an existing PDF from another folder, use **Browse Library**.
 
 Automatic transfers are off on a fresh install. **Review the contents of both inboxes before sending or enabling automatic transfers.** Queues include existing files in the top level of each folder. Closing the window leaves the menu bar app running. With automatic sending enabled and the Mac awake, an offline queue retries when the tablet is reachable.
 
-If the tablet may have received a PDF but the receipt was lost, the app holds that upload for review. Check My files before choosing **核对后重试** (Retry after checking).
+If the tablet may have received a PDF but the receipt was lost, the app holds that upload for review. Check My files before choosing **Review and Retry**.
 
 ### KOReader
 
-Drop an ebook on the KOReader tab and choose **发送** (Send). For an existing document, choose **My files → 读取 My files**, select titles and click **复制到 KOReader**. Check **带上手写批注** for a rendered PDF with ink. Cloud-only originals must first be downloaded on the tablet. PaperBridge transfers files without conversion or DRM removal.
+Drop an ebook on the KOReader tab and choose **Send**. For an existing document, choose **My files → Load My files**, select titles and click **Copy to KOReader**. Check **Include handwriting** for a rendered PDF with ink. Cloud-only originals must first be downloaded on the tablet. PaperBridge transfers files without conversion or DRM removal.
+
+![KOReader with Field Notes.pdf selected in My files and the option to include handwriting](docs/koreader.png)
 
 ### Sleep test
 
-**休眠测试** starts a 75-second check. Unplug USB, start the test with the tablet awake, then put it to sleep once the countdown begins. By default the app reconnects and only reads the library. An optional checkbox sends a single new test PDF. Success applies to that moment. PaperBridge cannot wake a powered-off or disconnected tablet.
+Unplug USB and leave the tablet awake. In **Sleep Test**, click **Start 75-Second Test**. Put the tablet to sleep once the countdown begins. By default the app reconnects and only reads the library. An optional checkbox sends a single new test PDF. Success applies to that moment. PaperBridge cannot wake a powered-off or disconnected tablet.
 
 ## Development
 
@@ -85,7 +89,7 @@ Drop an ebook on the KOReader tab and choose **发送** (Send). For an existing 
 ./tests/smoke.sh
 ```
 
-The offline tests use simulated credentials, a temporary library and local fixtures. They exercise duplicate handling, lost upload receipts, file integrity, annotation exports and Keychain reuse. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map.
+The offline tests use simulated credentials, a temporary library and local fixtures. They exercise duplicate handling, lost upload receipts, file integrity, annotation exports, Keychain reuse and language switching. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map.
 
 ## License
 

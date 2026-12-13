@@ -40,13 +40,13 @@ def _title(value):
 def _listing(conn, folder=""):
     code, body = conn.call("GET", "/documents/" + folder)
     if code != 200:
-        raise _ExportError("无法读取平板目录，HTTP %d" % code)
+        raise _ExportError("EXPORT_LIST_HTTP_%d" % code)
     try:
         rows = json.loads(body)
     except (TypeError, ValueError):
-        raise _ExportError("无法解析平板目录")
+        raise _ExportError("EXPORT_LIST_PARSE")
     if not isinstance(rows, list):
-        raise _ExportError("平板目录格式异常")
+        raise _ExportError("EXPORT_LIST_FORMAT")
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -93,14 +93,14 @@ def _locate(conn, requested, explicit, notify):
             if requested.issubset(found):
                 break
         if requested - found.keys() and queue:
-            notify("PULL_LIMIT", "目录层级较多，未找到的文件可移回 My files 后再试。")
+            notify("PULL_LIMIT", "")
         return found
     finally:
         # Listing a subfolder also changes where the next native upload goes.
         if len(visited) > 1:
             code, _ = conn.call("GET", "/documents/")
             if code != 200:
-                raise _ExportError("无法重新选择 My files，请重新连接")
+                raise _ExportError("EXPORT_LIST_RESET")
 
 
 class _HTTP(http.client.HTTPConnection):
@@ -131,19 +131,19 @@ def _stream(conn, uid, out, available):
                 return response.status
             mime = response.getheader("Content-Type", "").split(";")[0].strip().lower()
             if mime not in ("application/pdf", "application/octet-stream", "binary/octet-stream", ""):
-                raise _ExportError("平板未返回 PDF")
+                raise _ExportError("EXPORT_FORMAT")
             expected = response.length
             if expected is not None and expected > available:
-                raise _ExportError("文件过大或本机可用空间不足")
+                raise _ExportError("EXPORT_SPACE")
             while True:
                 chunk = response.read(_BLOCK)
                 if not chunk:
                     break
                 if out.tell() + len(chunk) > available:
-                    raise _ExportError("文件过大或本机可用空间不足")
+                    raise _ExportError("EXPORT_SPACE")
                 out.write(chunk)
             if expected is not None and out.tell() != expected:
-                raise _ExportError("接收不完整")
+                raise _ExportError("EXPORT_INCOMPLETE")
             return 200
         finally:
             client.close()
@@ -187,19 +187,19 @@ def _unchanged(db, folder, uid, stamp):
 def _save(conn, db, folder, uid, title, stamp):
     available = min(_MAX_EXPORT, shutil.disk_usage(folder).free - 32 * 1024 * 1024)
     if available <= 0:
-        raise _ExportError("本机可用空间不足")
+        raise _ExportError("EXPORT_SPACE")
     with tempfile.NamedTemporaryFile(dir=folder, prefix=".rm2-", suffix=".part") as out:
         exporter = getattr(conn, "export_pdf", None)
         code = exporter(uid, out) if callable(exporter) else _stream(conn, uid, out, available)
         if code != 200:
-            raise _ExportError("导出失败，HTTP %s" % code)
+            raise _ExportError("EXPORT_HTTP_%s" % code)
         size = out.seek(0, os.SEEK_END)
         out.seek(0)
         if size > available or not out.read(5) == b"%PDF-":
-            raise _ExportError("未收到有效 PDF")
+            raise _ExportError("EXPORT_FORMAT")
         out.seek(max(0, size - 4096))
         if not out.read().rstrip(b"\0\r\n\t ").endswith(b"%%EOF"):
-            raise _ExportError("PDF 不完整")
+            raise _ExportError("EXPORT_INCOMPLETE")
         digest = _digest(out)
         prior = db.execute("SELECT filename FROM rm_pdf_exports WHERE uid=? AND digest=?",
                            (uid, digest)).fetchone()
@@ -223,7 +223,7 @@ def _save(conn, db, folder, uid, title, stamp):
                     # Only the per-ID digest ledger establishes local ownership.
                     continue
             else:
-                raise _ExportError("文件名冲突")
+                raise _ExportError("EXPORT_CONFLICT")
         with db:
             db.execute("INSERT OR REPLACE INTO rm_pdf_exports "
                        "(uid,digest,stamp,filename,bytes,mtime,checked) VALUES(?,?,?,?,?,?,?)",
@@ -231,7 +231,7 @@ def _save(conn, db, folder, uid, title, stamp):
     return None if exists else dest.name
 
 
-def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text: None, extra_ids=None):
+def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text, reason=None: None, extra_ids=None):
     """Export saved PDFs. Auto uses only this uploader's verified delivery IDs.
 
     A manual call renders only explicitly selected IDs or confirmed deliveries.
@@ -248,7 +248,7 @@ def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text: None,
         return counts
     folder = Path(folder)
     if folder.is_symlink() or folder.parent.is_symlink():
-        raise ValueError("请使用本机独立的回传文件夹")
+        raise ValueError("Unsafe export directory")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS rm_pdf_exports (
@@ -259,7 +259,7 @@ def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text: None,
     missing = len(requested - found.keys())
     counts["skipped"] += missing
     if explicit and missing:
-        notify("PULL_MISSING", "未找到 %d 份原文档，已跳过。" % missing)
+        notify("PULL_MISSING", str(missing))
     for uid, (title, stamp) in found.items():
         if not explicit and _unchanged(db, folder, uid, stamp):
             counts["skipped"] += 1
@@ -269,8 +269,8 @@ def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text: None,
             name = _save(conn, db, folder, uid, title, stamp)
         except (_ExportError, OSError, http.client.HTTPException) as exc:
             counts["failed"] += 1
-            reason = str(exc) if isinstance(exc, _ExportError) else "传输中断或保存失败"
-            notify("PULL_FAILED", "%s  %s" % (title, reason))
+            reason = str(exc) if isinstance(exc, _ExportError) else "EXPORT_IO"
+            notify("PULL_FAILED", title, reason)
             continue
         if name is not None:
             counts["saved"] += 1
@@ -278,5 +278,5 @@ def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text: None,
         else:
             counts["skipped"] += 1
             if explicit:
-                notify("PULL_SKIPPED", title + "  已有相同副本。")
+                notify("PULL_SKIPPED", title)
     return counts

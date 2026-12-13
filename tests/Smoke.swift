@@ -51,7 +51,40 @@ import Security
     precondition(request("send").isEmpty && reads==3)
     print("Session reset, denied access, retry, pairing and changes OK")
   }
+  static func languages() {
+    let suite = "paperbridge.smoke." + UUID().uuidString
+    let defaults = UserDefaults(suiteName:suite)!
+    defer { defaults.removePersistentDomain(forName:suite) }
+    for identifier in ["zh-Hans-CN", "zh-Hant-HK", "zh_TW", "zh"] {
+        precondition(InterfaceLanguage.initial(in:defaults,preferred:[identifier]) == .chinese)
+    }
+    defaults.set("unsupported",forKey:InterfaceLanguage.preferenceKey)
+    precondition(InterfaceLanguage.initial(in:defaults,preferred:["fr-FR","zh"]) == .english)
+    precondition(InterfaceLanguage.initial(in:defaults,preferred:[]) == .english)
+
+    let s = Store(languageDefaults:defaults)
+    s.language = .english
+    s.page = .books
+    s.koSelection = ["1"]
+    s.queueCount = 2
+    s.log(Note(code:"IMPORTED",text:"论文.pdf",reason:nil).phrase)
+    let event = s.logs[0].id
+    var refreshes = 0
+    s.languageChanged = { refreshes += 1 }
+    s.language = .chinese
+    precondition(refreshes == 1 && Store(languageDefaults:defaults).language == .chinese)
+    precondition(s.logs[0].text.inLanguage(s.language) == "论文.pdf  ·  已在 My files 确认。")
+    s.language = .english
+    precondition(refreshes == 2 && InterfaceLanguage.initial(in:defaults,preferred:["zh"]) == .english)
+    precondition(s.logs.count == 1 && s.logs[0].id == event)
+    precondition(s.logs[0].text.inLanguage(s.language) == "论文.pdf  ·  Added to My files.")
+    precondition(s.page == .books && s.koSelection == ["1"] && s.queueCount == 2)
+    let failure = Note(code:"PULL_FAILED",text:"书.pdf",reason:"EXPORT_SPACE").phrase
+    precondition(failure.en.contains("disk space") && failure.zh.contains("空间不足"))
+    print("Language defaults, live switching, persistence and document names OK")
+  }
   static func main() {
+    languages()
     credentials()
     for (query, expected) in [
         (["mode":"verify", "ip":"0.0.0.0","password":"测试，不是密码"],"WIFI_IP_INVALID"),

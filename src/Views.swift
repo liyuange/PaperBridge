@@ -25,6 +25,14 @@ struct RootView:View {
             Divider()
             VStack(alignment:.leading,spacing:16) {
                 header
+                if let p = s.transfer { transferRow(p) }
+                if s.finder != nil && (!s.paired || s.guided) {
+                    HStack {
+                        Label(t("Connect to review files from Finder.", "连接后可确认访达选中的文件。"), systemImage: "doc.on.doc")
+                        Spacer()
+                        Button(t("Cancel", "取消")) { s.finder = nil }
+                    }.panel(10)
+                }
                 if s.issue && s.page != .test {
                     Label(show(s.message),systemImage:"exclamationmark.circle.fill")
                         .foregroundStyle(.orange).font(.callout).fixedSize(horizontal:false,vertical:true)
@@ -41,6 +49,16 @@ struct RootView:View {
         }.frame(minWidth:854,minHeight:586)
         .environment(\.locale, s.language.locale)
         .tint(jade)
+        .sheet(item: Binding(get: { s.paired && !s.guided && !s.showUpdates ? s.finder : nil },
+                              set: { s.finder = $0 })) { batch in
+            FinderReview(s: s, batch: batch).id(batch.id).tint(jade)
+        }
+        .sheet(isPresented: $s.showUpdates) {
+            VStack(alignment: .trailing, spacing: 16) {
+                UpdatesPanel(checker: s.updates, language: s.language)
+                Button(t("Done", "完成")) { s.showUpdates = false }.keyboardShortcut(.defaultAction)
+            }.padding(22).frame(width: 452).tint(jade)
+        }
         .alert(t("Forget the password on this Mac?", "从本机忘记密码？"),isPresented:$s.confirmForget) {
             Button(t("Cancel", "取消"),role:.cancel){}
             Button(t("Forget and Disconnect", "移除并断开"),role:.destructive){s.forget()}
@@ -71,6 +89,7 @@ struct RootView:View {
                 }.buttonStyle(.plain).disabled((!s.paired || s.guided) && item != .settings)
             }
             Spacer()
+            ReleaseLink(checker: s.updates, language: s.language).padding(.leading, 9)
             HStack(spacing:6) {
                 Image(systemName:"globe").foregroundStyle(.secondary).accessibilityHidden(true)
                 Picker(t("Language", "界面语言"), selection:$s.language) {
@@ -106,7 +125,7 @@ struct RootView:View {
                 Text(headerText).foregroundStyle(.secondary).font(.callout).lineLimit(2)
             }
             Spacer()
-            if s.testingNow {ProgressView().controlSize(.small)}
+            if (s.testingNow || s.readingKeychain) && s.transfer == nil {ProgressView().controlSize(.small)}
             if s.page == .sync {
                 Button{ s.run("send") }label:{Label(t("Send Now", "立即发送"),systemImage:"arrow.up.circle")}.actionButton().disabled(!s.canAct)
             }
@@ -118,7 +137,34 @@ struct RootView:View {
             }
         }
     }
+    func transferRow(_ p: TransferProgress) -> some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 10) {
+                if p.fraction == nil { ProgressView().controlSize(.small) }
+                Text(p.label(s.language)).fontWeight(.semibold).foregroundStyle(jade).fixedSize()
+                Text(verbatim: p.name).lineLimit(1).truncationMode(.middle).help(p.name)
+                Spacer(minLength: 0)
+                Text(p.amount).foregroundStyle(.secondary).fixedSize()
+            }.font(.callout.monospacedDigit())
+            if let fraction = p.fraction {
+                ProgressView(value: fraction).progressViewStyle(.linear)
+            }
+        }.panel(12)
+    }
     var headerText:String {
+        if s.readingKeychain {
+            return t("Waiting for Keychain. Check for a macOS password prompt.",
+                     "正在等待钥匙串授权，请查看 macOS 是否弹出密码提示。")
+        }
+        if let p = s.transfer {
+            switch p.stage {
+            case "verify": return t("Waiting for the tablet to confirm receipt.", "等待平板确认接收结果。")
+            case "render": return t("The tablet is preparing your PDF with handwriting.", "平板正在生成带笔迹的 PDF。")
+            case "download": return t("Receiving from reMarkable 2 over Wi-Fi.", "正在通过 Wi-Fi 从 reMarkable 2 接收。")
+            case "extract": return t("Preparing the original for KOReader.", "正在为 KOReader 提取原件。")
+            default: return t("Sending to reMarkable 2 over Wi-Fi.", "正在通过 Wi-Fi 发送到 reMarkable 2。")
+            }
+        }
         switch s.page {
         case .settings:return t("Pair your tablet over USB before connecting over Wi-Fi.", "仅连接已通过 USB 验证过的这台平板。")
         case .sync:return s.testActive ? t("Automatic transfers are on hold during the sleep test.", "正在测试休眠，自动任务暂时等待。"):s.issue ? t("Files will stay queued until the tablet reconnects.", "连接恢复后，待发送文件会继续排队。"):show(s.message)
@@ -240,6 +286,7 @@ struct RootView:View {
                     option(t("Open at login", "登录 Mac 时启动"),t("Reopen PaperBridge from the menu bar after closing the window.", "关闭窗口后可从菜单栏再次打开纸桥。"),Binding(get:{s.loginItem},set:{s.setLogin($0)}))
                 }.panel()
                 }
+                UpdatesPanel(checker: s.updates, language: s.language).panel()
                 Text(t("Use a trusted Wi-Fi network. Your tablet’s cloud sync settings still apply.", "请在可信的局域网使用。传输走本地 Wi-Fi，平板自身的云同步设置仍然生效。"))
                     .foregroundStyle(.secondary).font(.caption)
             }.padding(1)
@@ -520,6 +567,105 @@ extension RootView {
             }
             Text(s.koInk ? t("Close the document to save your notes. Annotated PDFs go to books/Annotated.", "先退出平板上的文档以保存笔迹。批注版 PDF 会放入 books/Annotated。"):t("Originals go to books/My files. Only PDFs can include handwriting.", "原件副本放入 books/My files。只有 PDF 可以选择带上手写批注。"))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+}
+
+private struct FinderReview: View {
+    @ObservedObject var s: Store
+    let batch: FinderBatch
+    private func t(_ en: String, _ zh: String) -> String { s.language.text(en, zh) }
+    private var native: Bool { batch.pdfOnly && !s.finderBooks }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Label(t("Send from Finder", "从访达发送"), systemImage: "paperplane")
+                .font(.title2.bold())
+            HStack {
+                Text(t("Destination", "发送到")).foregroundStyle(.secondary)
+                if batch.pdfOnly {
+                    Picker("", selection: $s.finderBooks) {
+                        Text("My files").tag(false)
+                        Text("KOReader").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented)
+                } else { Text("KOReader  ·  books").bold() }
+                Spacer()
+                Text(t("\(batch.files.count) selected", "已选 \(batch.files.count) 份")).monospacedDigit()
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(batch.files.indices, id: \.self) { i in
+                        Label {
+                            Text(verbatim: batch.files[i].lastPathComponent)
+                                .lineLimit(1).truncationMode(.middle).help(batch.files[i].path)
+                        } icon: { Image(systemName: native ? "doc.text" : "book").foregroundStyle(jade) }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
+            }.frame(height: min(164, CGFloat(batch.files.count) * 29 + 5)).panel(10)
+            if !batch.supported {
+                Text(t("Select up to 100 supported files with distinct names. Check for hidden files, long names or unsupported formats.",
+                       "请选 1 至 100 份名称不同的支持文件。请检查隐藏文件、过长文件名或不支持的格式。")).foregroundStyle(.orange)
+            } else {
+                Text(native ?
+                    t("PDFs up to 100 MB each. A copy stays in Inbox. Your tablet’s cloud sync settings apply.",
+                      "每份 PDF 不超过 100 MB。Mac 收件夹会保留副本，平板的云同步设置仍然生效。") :
+                    t("Requires KOReader and a books folder on the tablet. A copy stays in the Mac’s KOReader inbox.",
+                      "平板需要已安装 KOReader 并有 books 目录。Mac 的 KOReader 收件夹会保留副本。"))
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if s.readingKeychain {
+                    Text(t("Waiting for macOS Keychain…", "等待 macOS 钥匙串授权…")).font(.caption)
+                } else if !s.koCanAct {
+                    Text(t("Waiting for current task…", "等待当前任务完成…")).font(.caption)
+                }
+                Spacer()
+                Button(t("Cancel", "取消")) { s.finder = nil }.keyboardShortcut(.cancelAction)
+                Button(t("Send Selected", "发送所选")) { s.sendSelection(batch, native: native) }
+                    .actionButton().disabled(!batch.supported || !s.koCanAct)
+            }
+        }.padding(24).frame(width: 486)
+    }
+}
+
+private struct ReleaseLink: View {
+    @ObservedObject var checker: UpdateChecker
+    let language: InterfaceLanguage
+    var body: some View {
+        if case .available(let tag) = checker.state {
+            Button { checker.showRelease() } label: {
+                Label(language.text("View \(tag)", "查看 \(tag)"), systemImage: "arrow.up.right.square")
+            }.buttonStyle(.link).padding(.bottom, 8)
+        }
+    }
+}
+
+private struct UpdatesPanel: View {
+    @ObservedObject var checker: UpdateChecker
+    let language: InterfaceLanguage
+    private func t(_ en: String, _ zh: String) -> String { language.text(en, zh) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(t("Updates", "软件更新"), systemImage: "arrow.down.circle").font(.headline)
+                Spacer()
+                Text(UpdateChecker.installed.isEmpty ? "PaperBridge" : "PaperBridge \(UpdateChecker.installed)").foregroundStyle(.secondary)
+            }
+            HStack {
+                Text(checker.state.message.inLanguage(language)).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if case .available = checker.state {
+                    Button(t("View Release", "查看新版")) { checker.showRelease() }
+                }
+                Button(t("Check Now", "立即检查")) { checker.check() }.disabled(checker.state == .checking)
+            }
+            Divider()
+            Toggle(t("Check for updates daily", "每天自动检查更新"), isOn: $checker.automatic)
+                .toggleStyle(.switch).controlSize(.small)
+            Text(t("Checks contact GitHub. Documents and tablet details stay local. You choose when to download and install.",
+                   "检查时会访问 GitHub，不发送文档或平板信息。下载和安装均由你决定。"))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -14,10 +14,11 @@ test -s "$app/Contents/Resources/PaperBridge.icns"
 cmp LICENSE "$app/Contents/Resources/LICENSE"
 cmp src/Info.plist "$app/Contents/Info.plist"
 for lang in en zh-Hans; do
+    cmp "src/$lang.lproj/ServicesMenu.strings" "$app/Contents/Resources/$lang.lproj/ServicesMenu.strings"
     cmp "src/$lang.lproj/InfoPlist.strings" "$app/Contents/Resources/$lang.lproj/InfoPlist.strings"
 done
 for source in src/*.py src/askpass; do
     cmp "$source" "$app/Contents/Resources/Engine/$(basename "$source")"
 done
-/usr/bin/swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$PWD/swift-cache" src/Language.swift src/Store.swift tests/Smoke.swift -o "$app/Contents/MacOS/Smoke"
+/usr/bin/swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$PWD/swift-cache" src/Language.swift src/Transfers.swift src/Updates.swift src/Store.swift tests/Smoke.swift -o "$app/Contents/MacOS/Smoke"
 "$app/Contents/MacOS/Smoke"

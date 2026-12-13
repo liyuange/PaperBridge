@@ -24,5 +24,5 @@ hdiutil detach "$mount"
 codesign --verify --deep --strict --verbose=2 "$app"
 cmp "$app/Contents/Info.plist" src/Info.plist
 /usr/bin/python3 -I -B tests/packaged.py "$app"
-/usr/bin/swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$PWD/swift-cache" src/Language.swift src/Store.swift tests/Smoke.swift -o "$app/Contents/MacOS/Smoke"
+/usr/bin/swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$PWD/swift-cache" src/Language.swift src/Transfers.swift src/Updates.swift src/Store.swift tests/Smoke.swift -o "$app/Contents/MacOS/Smoke"
 "$app/Contents/MacOS/Smoke"

@@ -1,7 +1,7 @@
 """KOReader jobs, sharing the local PaperBridge transaction lock with native PDF sync."""
 import hashlib, re, stat, time
 import bridge_core as b
-import books
+import books, progress, unicodedata
 
 MODES = {'ko_send','ko_ls','ko_catalog','ko_copy','ko_ink'}
 UUID = re.compile(r'(?:[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}|[A-Fa-f0-9]{32})')
@@ -46,14 +46,20 @@ def report(reply,emit,entry):
         reason=reason if re.fullmatch(r'[a-zA-Z0-9_]{1,48}',reason) else 'KO_IO'
         emit('BOOK_FAILED',name,reason)
 
-def send_batch(db,addr,pw,reply,emit):
+def send_batch(db,addr,pw,reply,emit,names=None):
     jobs=pending(db)
+    if names is None:
+        jobs=jobs[:12]
+    else:
+        selected={unicodedata.normalize('NFC',n) for n in names}
+        jobs=[job for job in jobs if unicodedata.normalize('NFC',job[0].name) in selected]
     if not jobs:return
     time.sleep(1.3)
     fresh=scan()
     try:
-        for p,sig in jobs[:12]:
+        for index,(p,sig) in enumerate(jobs,1):
             if fresh.get(p)!=sig:continue
+            progress.begin(p.name,index,len(jobs))
             try:
                 status=books.send(addr,pw,p)
                 reply.update(login=True,connected=True)
@@ -71,7 +77,7 @@ def send_batch(db,addr,pw,reply,emit):
 
 def task(db,mode,addr,pw,req,reply,emit):
     if mode=='ko_send':
-        send_batch(db,addr,pw,reply,emit)
+        send_batch(db,addr,pw,reply,emit,req.get('names'))
         return
     if mode=='ko_ls':
         rows=books.listing(addr,pw)

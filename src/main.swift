@@ -14,6 +14,25 @@ final class App: NSObject,NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate 
     var window:NSWindow!
     var status:NSStatusItem!
     var lastIcon=""
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+    }
+    @objc func sendWithPaperBridge(_ board: NSPasteboard, userData: String?,
+                                    error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let files = FinderBatch.read(board)
+        guard !files.isEmpty else {
+            error.pointee = t("Choose local files in Finder.", "请在访达选择本地文件。") as NSString
+            return
+        }
+        application(NSApp, open: files)
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let previous = store.finder?.files ?? []
+        store.finder = FinderBatch(files: previous + urls)
+        if !store.paired { store.page = .settings }
+        if window != nil { show() }
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         status=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         let menu=NSMenu()
@@ -31,6 +50,7 @@ final class App: NSObject,NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate 
         store.updateIcon={ [weak self] in self?.icon() }
         store.languageChanged={ [weak self] in self?.refreshLanguage() }
         refreshLanguage()
+        NSUpdateDynamicServices()
         show()
         DispatchQueue.main.async {self.store.start()}
     }
@@ -39,6 +59,8 @@ final class App: NSObject,NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate 
         let main=NSMenu()
         let app=NSMenu()
         main.addItem(withTitle:t("PaperBridge", "纸桥"),action:nil,keyEquivalent:"").submenu=app
+        app.addItem(withTitle:t("Check for Updates…", "检查更新…"),action:#selector(updates),keyEquivalent:"").target=self
+        app.addItem(.separator())
         app.addItem(withTitle:t("Close Window", "关闭窗口"),action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         app.addItem(withTitle:t("Quit PaperBridge", "退出纸桥"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=NSMenu(title:t("Edit", "编辑"))
@@ -65,6 +87,9 @@ final class App: NSObject,NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate 
             m.target=self;m.isEnabled=enabled
         }
         item(t("Open PaperBridge", "打开纸桥"),#selector(show))
+        if let p = store.transfer {
+            item(p.label(store.language) + "  " + p.amount, #selector(show), false)
+        }
         item((store.testActive ? store.testState:store.headline).inLanguage(store.language),#selector(show),false)
         menu.addItem(.separator())
         item(t("Add PDFs…", "添加 PDF…"),#selector(add),store.paired)
@@ -76,6 +101,7 @@ final class App: NSObject,NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate 
         menu.addItem(.separator())
         item(store.paused ? t("Resume Auto-Sync", "恢复自动同步"):t("Pause Auto-Sync", "暂停自动同步"),#selector(pause),store.paired && !store.testActive)
         item(t("Connection Settings…", "连接设置…"),#selector(settings))
+        item(t("Check for Updates…", "检查更新…"),#selector(updates),store.finder == nil)
         item(t("Quit PaperBridge", "退出纸桥"),#selector(quit))
     }
     @objc func show(){NSApp.setActivationPolicy(.regular);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
@@ -86,6 +112,12 @@ final class App: NSObject,NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate 
     @objc func openIn(){store.openFolder(inbox)}
     @objc func openOut(){store.openFolder(returns)}
     @objc func pause(){store.paused.toggle()}
+    @objc func updates() {
+        show()
+        guard store.finder == nil else { return }
+        store.showUpdates = true
+        store.updates.check()
+    }
     @objc func settings(){store.page = .settings;show()}
     @objc func quit(){NSApp.terminate(nil)}
     func windowWillClose(_ notification:Notification){NSApp.setActivationPolicy(.accessory)}

@@ -49,6 +49,8 @@ import AppKit
                 s.fingerprint="SHA256:ExampleOnly0123456789NotARealKey01234567890"
                 s.draftIP = s.guided && s.setupStep != .wireless ? "" : s.savedIP
                 s.page = page
+                s.busy = page == .sync
+                s.transfer = page == .sync ? TransferProgress(stage: "upload", name: "A Room with a View.pdf", index: 2, count: 3, done: 6_400_000, total: 10_000_000) : nil
                 s.paired = page != .settings
                 s.online = s.paired
                 let view = NSHostingView(rootView:RootView(s:s))

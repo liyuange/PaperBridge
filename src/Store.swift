@@ -62,10 +62,14 @@ final class CredentialSession {
         return current
     }
 
+    func needsKeychain(_ action: String, draft: String, saved: Bool) -> Bool {
+        saved && current.isEmpty && (action == "verify" || (action == "pair" && draft.isEmpty))
+    }
+
     // Never block the app's event loop while macOS asks for Keychain access.
     // Store serializes requests using busy. Only the system read runs off-main.
     func resolveAsync(_ action:String, draft:String, saved:Bool, completion:@escaping (String)->Void) {
-        guard saved && current.isEmpty && (action=="verify" || (action=="pair" && draft.isEmpty)) else {
+        guard needsKeychain(action, draft: draft, saved: saved) else {
             completion(resolve(action,draft:draft,saved:saved))
             return
         }
@@ -126,7 +130,9 @@ enum Page:Int,CaseIterable {
 
 enum Engine {
     // Secrets are passed only through an anonymous stdin pipe.
-    static func execute(_ request:[String:Any]) -> Reply? {
+    static func execute(_ request:[String:Any], progress: ((TransferProgress) -> Void)? = nil) -> Reply? {
+        var request = request
+        request["stream"] = progress != nil
         guard let dir=Bundle.main.resourceURL?.appendingPathComponent("Engine"),
               let bytes=try? JSONSerialization.data(withJSONObject:request) else{return nil}
         let input=Pipe(),output=Pipe(),p=Process()
@@ -145,10 +151,15 @@ enum Engine {
             try p.run()
             try input.fileHandleForWriting.write(contentsOf:bytes)
             try input.fileHandleForWriting.close()
-            let data=output.fileHandleForReading.readDataToEndOfFile()
+            var reader = EngineReader()
+            while true {
+                let data = output.fileHandleForReading.availableData
+                if data.isEmpty { break }
+                reader.feed(data) { event in progress?(event) }
+            }
             p.waitUntilExit()
             guard p.terminationStatus==0 else{return nil}
-            return try JSONDecoder().decode(Reply.self,from:data)
+            return reader.result
         } catch {
             try? input.fileHandleForWriting.close()
             if p.isRunning {p.terminate()}
@@ -170,9 +181,16 @@ final class Store:ObservableObject {
 
     init(languageDefaults: UserDefaults = .standard) {
         self.languageDefaults = languageDefaults
+        updates = UpdateChecker(defaults: languageDefaults)
         language = InterfaceLanguage.initial(in: languageDefaults)
     }
 
+    let updates: UpdateChecker
+    @Published var showUpdates = false
+    @Published var readingKeychain = false
+    @Published var transfer: TransferProgress?
+    @Published var finderBooks = false
+    @Published var finder: FinderBatch? { didSet { finderBooks = false } }
     @Published var dropping=false
     @Published var confirmForget=false
     @Published var page:Page = .sync
@@ -469,7 +487,38 @@ final class Store:ObservableObject {
     func cancelTest() {
         testActive=false;testSeconds=0;testState=Phrase("Canceled", "已取消");testInfo=Phrase("Normal syncing has resumed.", "日常同步已恢复。");nextTry=Date()
     }
+    func sendSelection(_ batch: FinderBatch, native: Bool) {
+        guard koCanAct, finder?.id == batch.id, batch.supported, !native || batch.pdfOnly else { return }
+        finder = nil
+        busy = true
+        testingNow = true
+        page = native ? .sync : .books
+        let note = Phrase("Copying Finder selection…", "正在复制访达所选文件…")
+        message = note
+        if !native { koMessage = note }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = batch.stage(in: native ? inbox : bookFolder, native: native)
+            DispatchQueue.main.async {
+                self.busy = false
+                self.testingNow = false
+                self.needScan = true
+                for name in result.skipped {
+                    self.log(Phrase("Skipped local file · ", "跳过本地文件 · ") + Phrase(verbatim: name),
+                             "exclamationmark.circle", warn: true)
+                }
+                guard !result.names.isEmpty else {
+                    let failure = Phrase("Nothing copied. Check for a name conflict, size limit or unreadable file.",
+                                         "未能复制。请检查是否有同名文件、文件过大或无读取权限。")
+                    self.alert(failure)
+                    if !native { self.koMessage = failure }
+                    return
+                }
+                self.run(native ? "send" : "ko_send", names: result.names, localSkipped: result.skipped.count)
+            }
+        }
+    }
     func tick(){
+        if updates.due(Date()) { updates.check() }
         updateIcon?()
         guard !busy else{return}
         if testActive {
@@ -481,7 +530,7 @@ final class Store:ObservableObject {
             }
             return
         }
-        guard paired && !guided else{return}
+        guard paired && !guided && finder == nil else{return}
         pulse+=1
         if pulse%4==1 {
             let keys:Set<URLResourceKey>=[.contentModificationDateKey,.fileSizeKey,.isRegularFileKey]
@@ -539,7 +588,7 @@ final class Store:ObservableObject {
         default:return Phrase("Check the connection and retry. Error code ", "操作没有完成，请检查连接。错误码 ") + Phrase(verbatim:code)
         }
     }
-    func run(_ what:String,automatic:Bool=false,file:String="",folderID:String?=nil) {
+    func run(_ what:String,automatic:Bool=false,file:String="",folderID:String?=nil,names:[String]?=nil,localSkipped:Int=0) {
         guard !busy, !guided || (what=="pair" && setupStep == .wireless) else{return}
         if testActive && !["baseline","sleep","sleep_read"].contains(what){return}
         let pairing=what=="pair"
@@ -548,11 +597,13 @@ final class Store:ObservableObject {
         busy=true
         if what=="discover" {lastLookup=Date();rediscoverAfter=nil}
         let authAction = what=="discover" && !paired ? "pair" : what
+        readingKeychain = credentials.needsKeychain(authAction, draft: password, saved: saved)
         credentials.resolveAsync(authAction,draft:password,saved:saved){ [weak self] secret in
-            self?.execute(what,addr:addr,secret:secret,automatic:automatic,file:file,folderID:folderID)
+            self?.readingKeychain = false
+            self?.execute(what,addr:addr,secret:secret,automatic:automatic,file:file,folderID:folderID,names:names,localSkipped:localSkipped)
         }
     }
-    private func execute(_ what:String,addr:String,secret:String,automatic:Bool,file:String,folderID:String?) {
+    private func execute(_ what:String,addr:String,secret:String,automatic:Bool,file:String,folderID:String?,names:[String]?,localSkipped:Int) {
         let pairing=what=="pair" || (what=="discover" && !paired)
         if what != "status" && secret.isEmpty {
             testActive=false;clearSession();page = .settings;headline=Phrase("Waiting for access", "等待授权")
@@ -564,15 +615,23 @@ final class Store:ObservableObject {
         if isKO {
             koJob=["ko_catalog":Phrase("Loading My files…", "正在读取 My files…"),"ko_ls":Phrase("Loading books…", "正在读取 books…"),"ko_copy":Phrase("Copying originals…", "正在复制原件…"),"ko_ink":Phrase("Rendering PDFs with handwriting…", "正在生成带笔迹的 PDF…"),"ko_send":Phrase("Sending to KOReader…", "正在发送到 KOReader…")][what]
         }
-        let req:[String:Any]=["mode":mode,"ip":addr,"deviceName":deviceName,"password":secret,"folder":folderID ?? selectedFolder,"ids":Array(isKO ? koSelection : selected),"file":file]
+        var payload:[String:Any]=["mode":mode,"ip":addr,"deviceName":deviceName,"password":secret,"folder":folderID ?? selectedFolder,"ids":Array(isKO ? koSelection : selected),"file":file]
+        if let names { payload["names"] = names }
+        let req = payload
         let keep=remember
+        if what == "verify" {
+            headline = Phrase("Connecting", "正在连接")
+            message = Phrase("Checking the tablet over Wi-Fi…", "正在通过 Wi-Fi 验证平板…")
+        }
         if what != "status" {testingNow=true}
         let key=secret
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let result=Engine.execute(req)
+            let result=Engine.execute(req) { [weak self] event in
+                DispatchQueue.main.async { [weak self] in self?.transfer = event }
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let s=self else{return}
-                defer {s.busy=false;s.testingNow=false;s.koJob=nil}
+                defer {s.busy=false;s.testingNow=false;s.koJob=nil;s.transfer=nil}
                 guard let r=result else{
                     s.nextTry=Date().addingTimeInterval(120);s.bookTry=s.nextTry;if s.testActive {s.testState=Phrase("Test interrupted", "测试中断");s.testInfo=Phrase("The sync engine did not respond. Check the app installation.", "本地同步组件没有响应，请检查应用是否完整。")};s.testActive=false
                     s.alert(Phrase("The sync engine did not respond. Check the app installation.", "同步组件没有返回结果，请检查应用是否完整。"))
@@ -674,6 +733,11 @@ final class Store:ObservableObject {
                         s.message=Phrase("Connected to the library over Wi-Fi.", "已确认无线书库可用。")
                         s.log(s.message,"wifi")
                     }
+                    if localSkipped > 0 {
+                        s.issue = true
+                        s.message += Phrase("  ·  Local files skipped \(localSkipped)", "  ·  本地跳过 \(localSkipped) 份")
+                        if isKO { s.koMessage = s.message }
+                    }
                     if let warning=keychainWarning {s.alert(warning)}
                 } else {
                     s.online=false;s.headline=Phrase("Waiting to connect", "等待连接")
@@ -696,6 +760,11 @@ final class Store:ObservableObject {
                         s.bookTry=Date().addingTimeInterval(s.bookDelay);s.bookDelay=min(90,s.bookDelay*2)
                     }else{s.nextTry=Date().addingTimeInterval(s.backoff);s.backoff=min(90,s.backoff*2)}
                     if !automatic || s.message != reason {s.alert(reason)}
+                    if localSkipped > 0 {
+                        s.issue = true
+                        s.message += Phrase("  ·  Local files skipped \(localSkipped)", "  ·  本地跳过 \(localSkipped) 份")
+                        if isKO { s.koMessage = s.message }
+                    }
                     if let warning=keychainWarning {s.alert(reason + Phrase(verbatim:" ") + warning)}
                 }
             }

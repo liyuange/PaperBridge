@@ -6,7 +6,7 @@ Send a PDF from your Mac to **reMarkable 2**, write on it, then bring the annota
 
 You can also copy a book from **My files** into **KOReader** by title. For a PDF, choose the original or a copy with your handwritten notes.
 
-![The Sync tab with the PDF drop area, local folders and a history of transfers over Wi-Fi](docs/sync.png)
+![The Sync tab showing file 2 of 3 at 64 percent, the PDF drop area and recent transfers](docs/sync.png)
 
 *The screenshots use sample documents and an example network address.*
 
@@ -99,6 +99,20 @@ fi
 
 See the [community SSH guide](https://remarkable.guide/guide/access/ssh.html) and [reMarkable's file transfer documentation](https://support.remarkable.com/articles/Knowledge/Importing-and-exporting-files) for background.
 
+## Send from Finder
+
+1. Open the installed app once. In Finder, select up to 100 files with distinct names, right-click and choose **Send with PaperBridge…**. It may appear under **Services**. You can also use **Open With → PaperBridge** for a PDF or EPUB.
+2. Review the filenames. PDFs default to **My files** and can also go to **KOReader**. A selection that includes other supported formats goes to **KOReader** as a group. Split the selection if you want different destinations.
+3. Click **Send Selected**. Canceling the preview leaves the inboxes unchanged. Confirmation copies files to the corresponding Mac inbox and requests a transfer of just those files. The regular auto-sync schedule remains in effect if you enabled it.
+
+The Finder service follows the macOS language. If it is missing, check **System Settings → Keyboard → Keyboard Shortcuts → Services**. A different file with the same name in an inbox is skipped. Rename the new file to keep both. If a Keychain prompt appears after upgrading, respond to it in macOS before sending.
+
+The progress bar shows the current file and stage. For a known size it reports the share of bytes processed on the Mac. A spinner appears while the tablet renders an export or verifies an upload. Check the final result before retrying.
+
+## Check for updates
+
+Choose **PaperBridge → Check for Updates…** or scroll down in **Connection**. Daily checks are off by default. When enabled, the app queries GitHub once every 24 hours while running. **View Release** opens the official project release in your browser. You choose whether to download and install it.
+
 ## Try a round trip
 
 1. Under **Sync**, drop a small PDF, then click **Send Now**. Native uploads are limited to 100 MB per PDF.
@@ -127,7 +141,7 @@ Unplug USB and leave the tablet awake. In **Sleep Test**, click **Start 75-Secon
 ./tests/smoke.sh
 ```
 
-The offline tests use simulated credentials, a temporary library and local fixtures. They exercise duplicate handling, lost upload receipts, file integrity, annotation exports, Keychain reuse, language switching, USB pairing and address discovery. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map.
+The offline tests use simulated credentials, a temporary library and local fixtures. They exercise duplicate handling, lost upload receipts, file integrity, annotation exports, Keychain reuse, language switching, USB pairing, address discovery, Finder selections, progress messages and version comparisons. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map.
 
 ## License
 

@@ -3,6 +3,7 @@
 The tablet renders the saved document including its ink. Files are independent
 snapshots. We never write to the tablet and never replace any existing file.
 """
+import progress
 import datetime
 import hashlib
 import http.client
@@ -142,6 +143,7 @@ def _stream(conn, uid, out, available):
                 if out.tell() + len(chunk) > available:
                     raise _ExportError("EXPORT_SPACE")
                 out.write(chunk)
+                progress.report("download", out.tell(), expected)
             if expected is not None and out.tell() != expected:
                 raise _ExportError("EXPORT_INCOMPLETE")
             return 200
@@ -260,10 +262,11 @@ def pull(conn, db, folder: Path, explicit=False, notify=lambda code, text, reaso
     counts["skipped"] += missing
     if explicit and missing:
         notify("PULL_MISSING", str(missing))
-    for uid, (title, stamp) in found.items():
+    for index, (uid, (title, stamp)) in enumerate(found.items(), 1):
         if not explicit and _unchanged(db, folder, uid, stamp):
             counts["skipped"] += 1
             continue
+        progress.begin(title,index,len(found),"render")
         notify("PULL_START", title)
         try:
             name = _save(conn, db, folder, uid, title, stamp)

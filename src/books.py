@@ -1,4 +1,5 @@
 """PaperBridge's KOReader transport. No USB web service or xochitl writes."""
+import progress
 import hashlib
 import io
 import ipaddress
@@ -188,7 +189,8 @@ def send(addr, password, path: Path, subdir=''):
             params = shlex.join([encoded, digest.hexdigest(), str(meta.st_size), subdir])
             # OpenSSH reads the same fd we just hashed. The tablet checks the
             # hash again before publication, even if the source changed in flight.
-            answer = _remote(addr, password, 'set -- ' + params + '\n' + _PUBLISH,
+            with progress.ssh_input(src, meta.st_size):
+                answer = _remote(addr, password, 'set -- ' + params + '\n' + _PUBLISH,
                              input=src, timeout=120 + meta.st_size // (128 * 1024))
     except OSError:
         raise b.Stop('KO_FILE') from None

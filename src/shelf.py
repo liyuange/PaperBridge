@@ -17,6 +17,7 @@ import zlib
 from collections import deque
 
 import books
+import progress
 import bridge_core as b
 import handoff
 import return_pdf
@@ -125,7 +126,7 @@ def _capacity(folder):
     return min(_LIMIT, shutil.disk_usage(folder).free - _RESERVE)
 
 
-def _stream(src, dst, expected, available):
+def _stream(src, dst, expected, available, stage='download'):
     if available <= 0 or (expected is not None and expected > available):
         raise _Problem('space')
     while True:
@@ -135,6 +136,7 @@ def _stream(src, dst, expected, available):
         if dst.tell() + len(chunk) > available:
             raise _Problem('space')
         dst.write(chunk)
+        progress.report(stage, dst.tell(), expected)
     if not dst.tell() or (expected is not None and expected != dst.tell()):
         raise _Problem('incomplete')
 
@@ -213,7 +215,7 @@ def _copy(c, addr, password, uid, stem, hint):
                 if not books.valid_name(path.name):
                     raise _Problem('format')
                 with bundle.open(member) as src, path.open('xb') as dst:
-                    _stream(src, dst, member.file_size, _capacity(folder))
+                    _stream(src, dst, member.file_size, _capacity(folder), 'extract')
         _validate(path, fmt)
         status = books.send(addr, password, path, subdir='My files')
         return status, path.name
@@ -226,10 +228,12 @@ def copy_selected(addr, password, ids):
     result = []
     with _session(addr, password) as c:
         rows = _index(c)
-        for uid in dict.fromkeys(ids):
+        unique = dict.fromkeys(ids)
+        for index, uid in enumerate(unique, 1):
             status, title, reason = 'failed', uid, 'missing'
             if uid in rows:
                 title, stem, hint = rows[uid]
+                progress.begin(stem, index, len(unique))
                 try:
                     status, title = _copy(c, addr, password, uid, stem, hint)
                     reason = 'exists' if status == 'conflict' else ''

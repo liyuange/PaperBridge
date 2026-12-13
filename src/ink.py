@@ -14,6 +14,7 @@ import unicodedata
 
 import bridge_core as bridge
 import handoff
+import progress
 import return_pdf
 
 
@@ -22,12 +23,13 @@ _LAN = tuple(map(ipaddress.IPv4Network, ('192.168.0.0/16', '10.0.0.0/8', '172.16
 _ITEM_ERRORS = {'INK_MISSING', 'INK_EXPORT', 'KO_NAME', 'KO_FILE', 'KO_IO'}
 
 
-def _render(addr, password, uid, root, result):
+def _render(addr, password, uid, root, result, ordinal=(1, 1)):
     folder = root / 'Exports'
 
     def notice(code, text, reason=None):
         if code == 'PULL_START':
             result['title'] = text
+            progress.begin(text, *ordinal, stage='render')
 
     with closing(sqlite3.connect(':memory:')) as db:
         with handoff.auth_env(password) as env:
@@ -76,14 +78,15 @@ def copy_selected(addr, password, ids):
 
     results = []
     halted = None
-    for uid in dict.fromkeys(ids):
+    unique = dict.fromkeys(ids)
+    for index, uid in enumerate(unique, 1):
         current = {'id': uid, 'title': uid, 'status': 'failed'}
         if halted:
             current['error'] = halted
         else:
             try:
                 with tempfile.TemporaryDirectory(prefix='pb-ink-') as tmp:
-                    pdf = _render(str(ip), password, uid, Path(tmp), current)
+                    pdf = _render(str(ip), password, uid, Path(tmp), current, (index, len(unique)))
                     current['title'] = pdf.name
                     current['status'] = books.send(str(ip), password, pdf, subdir='Annotated')
             except bridge.Stop as exc:

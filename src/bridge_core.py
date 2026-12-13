@@ -1,4 +1,5 @@
 """Verified reMarkable 2 SSH tunnel and write-once PDF transport for PaperBridge."""
+import progress
 import fcntl
 import hashlib
 import sqlite3
@@ -209,7 +210,11 @@ class Connection:
             hdr['Content-Type'] = content_type
         client = NativeHTTP(self.sock, 180 if data else 15)
         try:
-            client.request(method,path,body=data,headers=hdr)
+            body=data
+            if data and progress.enabled:
+                hdr['Content-Length']=str(len(data))
+                body=progress.multipart(data)
+            client.request(method,path,body=body,headers=hdr)
             response = client.getresponse()
             if data is not None:
                 return response.status, b''
@@ -344,6 +349,7 @@ def sync_one(conn,db,path,retry=False):
             event('UPLOAD_HTTP_'+str(code),name)
     except (Stop,OSError,http.client.HTTPException):
         event('RECHECK','')
+    progress.report('verify')
     for delay in (0.5,1,2,3,4):
         time.sleep(delay)
         try:

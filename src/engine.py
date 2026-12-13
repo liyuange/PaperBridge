@@ -1,4 +1,4 @@
-"""PaperBridge. stdin carries a single request, stdout a single JSON reply."""
+"""PaperBridge. stdin carries a single request, stdout optional progress lines and one final JSON reply."""
 import contextlib, fcntl, hashlib, ipaddress, json, os, re, sqlite3, subprocess, sys, time
 from pathlib import Path
 sys.dont_write_bytecode=True
@@ -9,7 +9,7 @@ if getattr(sys, 'frozen', False):
 else:
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bridge_core as b
-import handoff, return_pdf, ko_tasks, discovery
+import handoff, return_pdf, ko_tasks, discovery, progress, unicodedata
 Stop=b.Stop
 OUTBOX=b.INBOX.parent/'Annotated'
 SAFE_ID=re.compile(r'^[0-9a-fA-F-]{32,36}$')
@@ -54,7 +54,22 @@ def queue(db):
         ready.append((p,sig))
     return ready,held
 
-def deliver(c,db,mode,req):
+def selection(req):
+    if 'names' not in req:
+        return None
+    names = req['names']
+    if (req['mode'] not in ('send', 'ko_send') or not isinstance(names, list)
+            or not 1 <= len(names) <= 100
+            or not all(isinstance(n, str) and n and not n.startswith('.')
+                        and n.isprintable() and Path(n).name == n for n in names)):
+        raise Stop('BAD_SELECTION')
+    keys = {unicodedata.normalize('NFC', n) for n in names}
+    if len(keys) != len(names):
+        raise Stop('BAD_SELECTION')
+    return keys
+
+
+def deliver(c,db,mode,req,names=None):
     if mode=='sleep':
         # This separate, opt-in test is never copied to the normal inbox.
         import tempfile
@@ -72,18 +87,22 @@ def deliver(c,db,mode,req):
             reply['sent']=1
             return
     files,held=queue(db)
+    waiting=len(files)
+    if names is not None:
+        files=[job for job in files if unicodedata.normalize('NFC',job[0].name) in names]
     if mode=='retry':
         filename=req.get('file','')
         if filename not in held:raise Stop('NOT_PENDING')
         f=b.INBOX/filename
         files=[(f,b.signature(f.lstat()))]
     if not files:
-        reply.update(waiting=0,held=held)
+        reply.update(waiting=waiting,held=held)
         return
     time.sleep(2.2)
     latest=b.scan(b.INBOX)
-    for path,sig in files:
+    for index,(path,sig) in enumerate(files,1):
         if latest.get(path)!=sig:continue
+        progress.begin(path.name,index,len(files))
         try:
             status=b.sync_one(c,db,path,mode=='retry')
         except FileNotFoundError:
@@ -99,6 +118,7 @@ def deliver(c,db,mode,req):
 
 def request(req):
     mode=req['mode']
+    names=selection(req)
     if mode in ('usb_probe', 'usb_setup'):
         folder(b.STATE)
         discovery.setup(req, reply)
@@ -116,7 +136,8 @@ def request(req):
         ready,held=queue(db)
         reply.update(waiting=len(ready),held=held,bookWaiting=len(ko_tasks.pending(db)))
         if mode=='status':return
-        if mode=='send' and not ready:return
+        if mode=='send' and (not ready or (names is not None and not any(
+                unicodedata.normalize('NFC',p.name) in names for p,_ in ready))):return
         pw=req.pop('password','')
         if not pw:raise Stop('NO_PASSWORD')
         if mode in ko_tasks.MODES:
@@ -141,7 +162,7 @@ def request(req):
                     c.docs()
                     reply['connected']=True
                     if mode in ('send','refresh','sleep','retry'):
-                        deliver(c,db,mode,req)
+                        deliver(c,db,mode,req,names)
                     if mode in ('pull','auto_pull','fetch','refresh'):
                         extra=None
                         if mode=='fetch':
@@ -161,6 +182,7 @@ def request(req):
 def invoke(req):
     global reply
     b.event=emit
+    progress.enabled=req.get('stream') is True
     reply={'bookWaiting':0,'retryIDs':[],'ok':False,'login':False,'connected':False,'events':[],'sent':0,'saved':0,
            'skipped':0,'waiting':0,'failed':0,'held':[],'items':[],'unchanged':0,'error':''}
     try:
@@ -173,6 +195,8 @@ def invoke(req):
     except (OSError,sqlite3.Error):reply['error']='LOCAL_IO'
     except Exception as e:
         reply['error']='HELPER_'+type(e).__name__
+    finally:
+        progress.enabled=False
     return reply
 
 if __name__=='__main__':

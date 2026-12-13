@@ -33,6 +33,8 @@ Run `./tests/preview.sh` on a Mac to render all five pages and all three USB set
 | --- | --- |
 | Window, menu bar, connection settings and session | `src/main.swift`, `src/Views.swift`, `src/Store.swift` |
 | Language preferences, activity messages and system prompts | `src/Language.swift`, `src/*.lproj/InfoPlist.strings` |
+| Finder selection, progress messages and response decoding | `src/Transfers.swift`, `src/progress.py` |
+| Optional GitHub release checks | `src/Updates.swift` |
 | USB pairing and local hostname lookup | `src/discovery.py` |
 | Request routing, SSH handoff and PDF imports | `src/engine.py`, `src/handoff.py`, `src/askpass`, `src/bridge_core.py` |
 | Annotated PDF snapshots | `src/return_pdf.py` |

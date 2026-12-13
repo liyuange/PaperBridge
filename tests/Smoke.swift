@@ -89,6 +89,8 @@ import Security
         precondition(!Thread.isMainThread)
         return "demo"
     })
+    precondition(session.needsKeychain("verify",draft:"",saved:true))
+    precondition(!session.needsKeychain("send",draft:"",saved:true))
     session.resolveAsync("verify",draft:"",saved:true){ key in
         precondition(Thread.isMainThread && key=="demo")
         replies+=1
@@ -97,10 +99,71 @@ import Security
     while replies==0 && Date()<deadline {
         RunLoop.main.run(until:Date().addingTimeInterval(0.01))
     }
+    precondition(!session.needsKeychain("verify",draft:"",saved:true))
     precondition(replies==1 && session.resolve("discover",draft:"",saved:true)=="demo")
     print("Background Keychain read and cached discovery OK")
   }
-  static func main() {
+  static func updates() {
+    let suite = "paperbridge.updates." + UUID().uuidString
+    let defaults = UserDefaults(suiteName:suite)!
+    defer { defaults.removePersistentDomain(forName:suite) }
+    let checker = UpdateChecker(defaults: defaults)
+    let now = Date()
+    precondition(!checker.automatic && !checker.due(now))
+    checker.automatic = true
+    precondition(checker.due(now))
+    defaults.set(now, forKey: "lastUpdateCheck")
+    precondition(!checker.due(now.addingTimeInterval(86399)))
+    precondition(UpdateChecker(defaults: defaults).due(now.addingTimeInterval(86400)))
+    func check(_ tag: String, draft: Bool = false, preview: Bool = false) -> UpdateState {
+        let data = try! JSONSerialization.data(withJSONObject: ["tag_name": tag, "draft": draft, "prerelease": preview])
+        return StableRelease.evaluate(data, installed: "1.9.3")
+    }
+    precondition(check("v1.9.4") == .available("v1.9.4"))
+    precondition(check("v1.10.0") == .available("v1.10.0"))
+    precondition(check("v1.9.3") == .current && check("v1.8.50") == .current)
+    precondition(check("v2.0.0", draft: true) == .failed && check("v2.0.0", preview: true) == .failed)
+    for bad in ["v2..0","v2.0.0-rc1","2.0.0","v2.0.0/../../","v02.0.0","v-2.3.4","v2.0.0\n"] {
+        precondition(check(bad) == .failed)
+    }
+    print("Update opt-in, daily scheduling, stable versions and malformed releases OK")
+  }
+  static func transfers() throws {
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {try? fm.removeItem(at: root)}
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    let target = root.appendingPathComponent("Inbox")
+    let file = root.appendingPathComponent("论文.pdf")
+    let ebook = root.appendingPathComponent("sample.epub")
+    let link = root.appendingPathComponent("link.pdf")
+    try Data("sample".utf8).write(to: file)
+    try Data("ebook".utf8).write(to: ebook)
+    try fm.createSymbolicLink(at: link, withDestinationURL: file)
+    let batch = FinderBatch(files: [file])
+    let mixed = FinderBatch(files: [file, ebook])
+    precondition(batch.supported && batch.pdfOnly && mixed.supported && !mixed.pdfOnly)
+    precondition(!FinderBatch(files: []).supported && !FinderBatch(files: [file,file]).supported)
+    precondition(!FinderBatch(files: [URL(string: "https://example.org/file.pdf")!]).supported)
+    precondition(mixed.stage(in: target, native: true).names.isEmpty)
+    precondition(!fm.fileExists(atPath: target.path))
+    precondition(batch.stage(in: target, native: true).names == ["论文.pdf"])
+    precondition(batch.stage(in: target, native: true).names == ["论文.pdf"])
+    try Data("different".utf8).write(to: file)
+    precondition(batch.stage(in: target, native: true).names.isEmpty)
+    precondition(FinderBatch(files: [link]).stage(in: target, native: true).names.isEmpty)
+    let copy = try Data(contentsOf: target.appendingPathComponent("论文.pdf"))
+    precondition(copy == Data("sample".utf8))
+    let raw = Data("{\"stage\":\"upload\",\"name\":\"论文.pdf\",\"index\":1,\"count\":2,\"done\":10,\"total\":20}\n".utf8)
+    var reader = EngineReader()
+    var seen = [TransferProgress]()
+    for byte in raw { reader.feed(Data([byte])) { seen.append($0) } }
+    reader.feed(raw + raw) { seen.append($0) }
+    precondition(seen.count == 3 && seen[0].fraction == 0.5 && seen[0].name == "论文.pdf")
+    print("Finder selection, conflicts, symlinks and fragmented UTF-8 messages OK")
+  }
+  static func main() throws {
+    updates()
+    try transfers()
     asyncCredentials()
     languages()
     credentials()

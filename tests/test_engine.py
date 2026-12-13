@@ -173,6 +173,49 @@ class BackendTests(unittest.TestCase):
         path.write_bytes(pdf(body))
         return path
 
+    def test_finder_batch_only_selected_files(self):
+        self.write('not selected.pdf', 'queued')
+        self.write('cafe\u0301.pdf', 'selected')
+        answer=self.invoke('send',names=['café.pdf'])
+        self.assertEqual((answer['sent'],answer['waiting']),(1,1))
+        self.assertEqual(self.tablet.posts,[('café.pdf',pdf('selected'))])
+        self.assertEqual(self.invoke('send',names=['café.pdf'])['waiting'],1)
+        self.assertEqual(self.invoke('send',names=['gone.pdf'])['sent'],0)
+        self.assertEqual(self.tablet.opens,1)
+        self.assertEqual(self.invoke('send')['sent'],1)
+
+    def test_finder_selection_never_falls_back_to_all(self):
+        self.write()
+        for mode in ('send','ko_send','refresh'):
+            for names in (None,[],[''],['a.pdf','a.pdf'],['../b.pdf'],['a.pdf',1],'a.pdf'):
+                self.invoke(mode,'BAD_SELECTION',names=names)
+        self.assertEqual(self.tablet.opens,0)
+
+    def test_finder_books_filter_precedes_batch_limit(self):
+        folder=self.inbox.parent/'KOReader'
+        folder.mkdir(parents=True)
+        for i in range(22):
+            (folder/('%02d.epub' % i)).write_bytes(b'abc')
+        with patch.object(e.ko_tasks.books,'send',return_value='sent') as send:
+            answer=self.invoke('ko_send',names=['20.epub','21.epub'])
+            self.assertEqual([c.args[2].name for c in send.call_args_list],['20.epub','21.epub'])
+            self.assertEqual((answer['sent'],answer['bookWaiting']),(2,20))
+
+    def test_stream_private_progress_and_final_reply(self):
+        self.write('文档.pdf')
+        stream=io.StringIO()
+        req=dict(mode='send',ip=FAKE_IP,password=TOKEN,stream=True)
+        with contextlib.redirect_stdout(stream):
+            print(json.dumps(e.invoke(req)))
+        events=[json.loads(line) for line in stream.getvalue().splitlines()]
+        self.assertTrue(events[-1]['ok'])
+        self.assertEqual(events[-1]['sent'],1)
+        self.assertEqual([i['stage'] for i in events[:-1]],['prepare','verify'])
+        self.assertEqual(events[0]['name'],'文档.pdf')
+        self.assertNotIn(TOKEN,stream.getvalue())
+        self.assertNotIn(str(self.home),stream.getvalue())
+        self.assertFalse(e.progress.enabled)
+
     def test_book_queue_does_not_leak_to_native(self):
         books=self.inbox.parent/'KOReader'
         books.mkdir(parents=True)

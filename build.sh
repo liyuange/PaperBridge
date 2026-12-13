@@ -16,13 +16,13 @@ cp -X src/Info.plist "$app/Contents/"
 for lang in en zh-Hans; do
     dest="$app/Contents/Resources/$lang.lproj"
     mkdir -p "$dest"
-    cp -X "src/$lang.lproj/InfoPlist.strings" "$dest/"
-    /usr/bin/plutil -lint "$dest/InfoPlist.strings"
+    cp -X "src/$lang.lproj/"*.strings "$dest/"
+    /usr/bin/plutil -lint "$dest/"*.strings
 done
 /usr/bin/swiftc -swift-version 5 -module-cache-path "$PWD/swift-cache" art/icon.swift -o "$stage/icon"
 "$stage/icon" "$stage"
 cp -X "$stage/PaperBridge.icns" LICENSE "$app/Contents/Resources/"
-cp -X src/{askpass_main,books,bridge_core,discovery,engine,handoff,ink,ko_tasks,return_pdf,shelf}.py src/askpass "$app/Contents/Resources/Engine/"
+cp -X src/{askpass_main,books,bridge_core,discovery,engine,handoff,ink,ko_tasks,progress,return_pdf,shelf}.py src/askpass "$app/Contents/Resources/Engine/"
 chmod 755 "$app/Contents/MacOS/PaperBridge" "$app/Contents/Resources/Engine/askpass"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 /usr/bin/codesign --force --sign - --timestamp=none --identifier local.paperbridge.rm2 "$app"

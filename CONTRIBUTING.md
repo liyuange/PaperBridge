@@ -17,7 +17,7 @@ Start with [the setup guide](README.md) to see which parts depend on a specific 
 
 ## Standalone release
 
-On an Apple Silicon Mac, run `./packaging/dmg.sh` followed by `./tests/mount.sh`. The first command builds the app and downloads a checksum-pinned CPython distribution with its licenses. PyInstaller runs in a separate build environment. Source builds via `./build.sh` use the system Python instead.
+On an Apple Silicon Mac with Xcode Command Line Tools and `zstd`, run `./packaging/dmg.sh` followed by `./tests/mount.sh`. The first command builds the app and downloads a checksum-pinned CPython distribution with its licenses. PyInstaller runs in a separate build environment. Source builds via `./build.sh` use the system Python instead.
 
 The second command requires Disk Arbitration. It mounts the image read-only, checks the Applications link, copies the bundle to a temporary directory, ejects the image, verifies the signature and runs offline tests against the copy. Only ship a tested image and its matching SHA-256 file. Check the release against a fresh Mac and a real tablet when available.
 

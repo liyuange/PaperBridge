@@ -12,6 +12,7 @@ if [[ ! -f "$archive" ]]; then
 fi
 echo "$digest  $archive" | shasum -a 256 --check
 mkdir -p build/portable
-tar -xf "$archive" -C build/portable python/install python/licenses python/PYTHON.json
+zstd -dqf "$archive" -o build/portable.tar
+tar -xf build/portable.tar -C build/portable python/install python/licenses python/PYTHON.json
 build/portable/python/install/bin/python3 -I -m venv --clear build/release-env
 build/release-env/bin/python3 -I -m pip install --disable-pip-version-check --only-binary=:all: --no-cache-dir -r packaging/requirements.txt

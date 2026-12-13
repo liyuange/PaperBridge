@@ -83,12 +83,31 @@ import Security
     precondition(failure.en.contains("disk space") && failure.zh.contains("空间不足"))
     print("Language defaults, live switching, persistence and document names OK")
   }
+  static func asyncCredentials() {
+    var replies = 0
+    let session = CredentialSession(read:{
+        precondition(!Thread.isMainThread)
+        return "demo"
+    })
+    session.resolveAsync("verify",draft:"",saved:true){ key in
+        precondition(Thread.isMainThread && key=="demo")
+        replies+=1
+    }
+    let deadline=Date().addingTimeInterval(5)
+    while replies==0 && Date()<deadline {
+        RunLoop.main.run(until:Date().addingTimeInterval(0.01))
+    }
+    precondition(replies==1 && session.resolve("discover",draft:"",saved:true)=="demo")
+    print("Background Keychain read and cached discovery OK")
+  }
   static func main() {
+    asyncCredentials()
     languages()
     credentials()
     for (query, expected) in [
         (["mode":"verify", "ip":"0.0.0.0","password":"测试，不是密码"],"WIFI_IP_INVALID"),
         (["mode":"list", "ip":"10.11.99.1","password":"dummy"],"WIFI_IP_INVALID"),
+        (["mode":"discover","deviceName":"example.org"],"NOT_FOUND"),
         (["mode":"unknown", "ip":"0.0.0.0"],"BAD_REQUEST")] {
         guard let answer=Engine.execute(query), !answer.ok, !answer.login,
           !answer.connected, answer.events.isEmpty, answer.error==expected else {

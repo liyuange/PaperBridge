@@ -123,6 +123,18 @@ class BackendTests(unittest.TestCase):
         ctx.enter_context(patch.object(e.b,'Connection',connection))
         ctx.enter_context(patch.object(e.subprocess,'run',side_effect=self.fake_run))
 
+    def test_discovery_verifies_before_use_without_upload(self):
+        self.tablet.device_name="tablet"
+        with patch.object(e.discovery,"resolve",return_value=FAKE_IP):
+            self.tablet.failure="HOST_KEY"
+            self.assertNotIn("address",self.invoke("discover","HOST_KEY"))
+            self.tablet.failure=None
+            answer=self.invoke("discover")
+            self.assertTrue(answer["login"] and answer["connected"])
+            self.assertEqual(answer["address"],FAKE_IP)
+            self.assertEqual(answer["deviceName"],"tablet")
+            self.assertFalse(self.tablet.posts)
+
     def fake_run(self,args,**kwargs):
         self.commands.append(args[0])
         if args[0]=='/usr/sbin/ioreg':

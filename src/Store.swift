@@ -62,6 +62,23 @@ final class CredentialSession {
         return current
     }
 
+    // Never block the app's event loop while macOS asks for Keychain access.
+    // Store serializes requests using busy. Only the system read runs off-main.
+    func resolveAsync(_ action:String, draft:String, saved:Bool, completion:@escaping (String)->Void) {
+        guard saved && current.isEmpty && (action=="verify" || (action=="pair" && draft.isEmpty)) else {
+            completion(resolve(action,draft:draft,saved:saved))
+            return
+        }
+        let fetch = read
+        DispatchQueue.global(qos:.userInitiated).async {
+            let value = fetch() ?? ""
+            DispatchQueue.main.async {
+                self.current = value
+                completion(value)
+            }
+        }
+    }
+
     // Commit a typed password only after SSH authentication succeeded.
     func accept(_ key:String, keep:Bool, saved:Bool) -> (saved:Bool, warning:Phrase?) {
         let unchanged=saved && current==key
@@ -90,6 +107,7 @@ struct Document:Codable,Identifiable,Hashable {
     let size:Int?
 }
 struct Reply:Decodable {
+    let fingerprint,address,deviceName:String?
     let ok,login,connected:Bool
     let sent,saved,skipped,failed,unchanged,waiting:Int
     let error:String
@@ -112,8 +130,13 @@ enum Engine {
         guard let dir=Bundle.main.resourceURL?.appendingPathComponent("Engine"),
               let bytes=try? JSONSerialization.data(withJSONObject:request) else{return nil}
         let input=Pipe(),output=Pipe(),p=Process()
-        p.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
-        p.arguments=["-I","-B",dir.appendingPathComponent("engine.py").path]
+        let embedded=dir.appendingPathComponent("pb-engine")
+        if fm.isExecutableFile(atPath:embedded.path) {
+            p.executableURL=embedded
+        } else {
+            p.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            p.arguments=["-I","-B",dir.appendingPathComponent("engine.py").path]
+        }
         p.standardInput=input;p.standardOutput=output;p.standardError=FileHandle.nullDevice
         p.currentDirectoryURL=dir
         p.environment=["HOME":fm.homeDirectoryForCurrentUser.path,"PATH":"/usr/bin:/bin:/usr/sbin:/sbin",
@@ -157,6 +180,20 @@ final class Store:ObservableObject {
     @Published var draftIP=prefs.string(forKey:"ip") ?? ""
     @Published var password=""
     @Published var remember=true
+    enum SetupStep { case cable, trust, wireless }
+    @Published var guided=false
+    @Published var setupStep:SetupStep = .cable
+    @Published var fingerprint=""
+    @Published var trustedUSB=false
+    @Published var enableWireless=false
+    @Published var setupNotice:Phrase?
+    @Published var discoveryEnabled = prefs.object(forKey:"discover") as? Bool ?? true {
+        didSet {prefs.set(discoveryEnabled,forKey:"discover")}
+    }
+    private var deviceName=prefs.string(forKey:"deviceName") ?? "remarkable"
+    private var newDeviceName:String?
+    private var rediscoverAfter:Date?
+    private var lastLookup=Date.distantPast
     @Published var saved=prefs.bool(forKey:"saved")
     @Published var online=false
     @Published var busy=false
@@ -218,7 +255,7 @@ final class Store:ObservableObject {
     private var testWrite=false
     var updateIcon:(()->Void)?
     var selectedFolder:String {stack.last?.id ?? ""}
-    var canAct:Bool { !busy && !testActive && paired }
+    var canAct:Bool { !busy && !testActive && paired && !guided }
     var activeIP:String {paired ? savedIP:draftIP}
 
     func start() {
@@ -229,7 +266,64 @@ final class Store:ObservableObject {
             headline=Phrase("Ready", "准备就绪")
             message=Phrase("Waiting for files.", "等待同步任务。")
             run("verify")
-        } else {page = .settings}
+        } else {
+            page = .settings
+            if savedIP.isEmpty {beginSetup()}
+        }
+    }
+    func beginSetup() {
+        guard !busy && !testActive else{return}
+        guided=true;setupStep = .cable;page = .settings
+        fingerprint="";trustedUSB=false;enableWireless=false;setupNotice=nil
+        password="";newDeviceName=nil;issue=false
+        usbProbe()
+    }
+    func manualSetup() {
+        guard !busy else{return}
+        guided=false;setupStep = .cable;trustedUSB=false;enableWireless=false
+        setupNotice=nil;issue=false;fingerprint="";newDeviceName=nil;password=""
+    }
+    func usbProbe() {
+        guard !busy && guided && setupStep == .cable else{return}
+        usbRequest(["mode":"usb_probe"])
+    }
+    func usbPair() {
+        guard !busy && guided && setupStep == .trust && trustedUSB && !fingerprint.isEmpty else{return}
+        busy=true
+        credentials.resolveAsync("pair",draft:password,saved:saved){[weak self] key in
+            guard let s=self else{return}
+            guard !key.isEmpty else {
+                s.busy=false;s.setupNotice=s.explain("NO_PASSWORD");return
+            }
+            s.usbRequest(["mode":"usb_setup","fingerprint":s.fingerprint,"trust":true,
+                          "enable":s.enableWireless,"password":key])
+        }
+    }
+    private func usbRequest(_ request:[String:Any]) {
+        busy=true;testingNow=true;setupNotice=nil;issue=false
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result=Engine.execute(request)
+            DispatchQueue.main.async {
+                guard let s=self else{return}
+                defer {s.busy=false;s.testingNow=false}
+                guard let r=result, r.ok else {
+                    let error=result?.error ?? "LOCAL_IO"
+                    s.setupNotice=s.explain(error)
+                    if ["HOST_KEY","USB_MISSING","USB_LINK","WRONG_MODEL"].contains(error) {
+                        s.setupStep = .cable;s.trustedUSB=false;s.enableWireless=false
+                        s.fingerprint="";s.password=""
+                    }
+                    if error=="AUTH" {s.password=""}
+                    return
+                }
+                if let addr=r.address {
+                    s.draftIP=addr;s.newDeviceName=r.deviceName
+                    s.setupStep = .wireless
+                }else if let key=r.fingerprint {
+                    s.fingerprint=key;s.setupStep = .trust
+                }else{s.setupNotice=s.explain("USB_LINK")}
+            }
+        }
     }
     func log(_ text:Phrase,_ icon:String="checkmark.circle",warn:Bool=false) {
         logs.insert(Record(text:text,icon:icon,warning:warn),at:0)
@@ -350,10 +444,14 @@ final class Store:ObservableObject {
         defer {busy=false}
         clearSession()
         saved=false;prefs.set(false,forKey:"saved")
+        rediscoverAfter=nil;resetDiscovery()
         paused=false;listing=[];stack=[];selected=[];logs=[]
         koSelection=[];nativeBooks=[];readerBooks=[];koHasRemote=false;koHasNative=false;koQuery="";koCount=0;koInk=false
         headline=Phrase("Disconnected", "已断开");issue=false;message=Phrase("Password removed from this Mac. Tablet settings are unchanged.", "Mac 已移除本应用保存的密码。平板原有设置保持不变。");page = .settings
         if !credentials.deleteSaved() {alert(Phrase("Disconnected. Check PaperBridge in Keychain Access to remove the saved password.", "已断开，钥匙串记录未能删除。请在「钥匙串访问」中检查 PaperBridge。"))}
+    }
+    private func resetDiscovery() {
+        deviceName="remarkable";prefs.removeObject(forKey:"deviceName")
     }
     func askRetry(_ name:String) {
         let a=NSAlert()
@@ -383,7 +481,7 @@ final class Store:ObservableObject {
             }
             return
         }
-        guard paired else{return}
+        guard paired && !guided else{return}
         pulse+=1
         if pulse%4==1 {
             let keys:Set<URLResourceKey>=[.contentModificationDateKey,.fileSizeKey,.isRegularFileKey]
@@ -403,6 +501,9 @@ final class Store:ObservableObject {
         }
         if needScan {needScan=false;run("status",automatic:true);return}
         guard !paused else{return}
+        if discoveryEnabled, let due=rediscoverAfter, Date()>=due {
+            rediscoverAfter=nil;run("discover",automatic:true);return
+        }
         if autoBooks && koCount>0 && !copyingBooks && Date()>=bookTry {run("ko_send",automatic:true);return}
         guard Date()>=nextTry else{return}
         if autoSend && queueCount>0 {run("send",automatic:true)}
@@ -410,11 +511,19 @@ final class Store:ObservableObject {
     }
     func explain(_ code:String)->Phrase {
         switch code {
+        case "USB_MISSING":return Phrase("Connect the awake tablet directly with a USB data cable, then try again.", "请唤醒平板，用 USB 数据线直连 Mac 后重试。")
+        case "USB_CHECK","USB_LINK":return Phrase("Wait for the USB network to appear. Check the cable and allow the accessory on your Mac.", "请允许 Mac 连接配件，检查数据线，等 USB 网络就绪后再试。")
+        case "WRONG_MODEL":return Phrase("Only a directly attached reMarkable 2 can be paired.", "仅支持直连的 reMarkable 2。")
+        case "NO_WIFI":return Phrase("Join the same private Wi-Fi on the tablet and Mac, then retry.", "请让平板和 Mac 加入同一私人 Wi-Fi 后重试。")
+        case "WLAN_ENABLE":return Phrase("The tablet could not enable wireless SSH. Check your firmware.", "平板未能开启无线 SSH，请检查固件支持情况。")
+        case "UNPLUG":return Phrase("Unplug the USB cable, then verify over Wi-Fi.", "请拔掉 USB 线后再验证 Wi-Fi。")
+        case "NOT_FOUND":return Phrase("No unique local address found. Wake the tablet, use USB Setup or enter its Wi-Fi address.", "未找到唯一的本地地址。请唤醒平板，用 USB 向导读取地址或手动填写。")
         case "AUTH":return Phrase("The tablet rejected the SSH password. Enter it again.", "平板未接受 SSH 密码，请重新输入。")
         case "HOST_KEY":return Phrase("SSH host key missing or changed. Connection stopped. Verify your tablet over USB first.", "设备密钥不匹配或未配对。已停止连接，请先通过 USB 核对平板身份。")
         case "NO_PASSWORD":return Phrase("Keychain access failed. Reconnect in Connection settings.", "无法读取钥匙串，请在连接设置中重新验证。")
         case "IMPORT_HTTP_UNAVAILABLE","IMPORT_ADDRESS_ABSENT":return Phrase("Connect USB and enable USB web interface in Storage on your tablet. Unplug USB and try again.", "请接回 USB，在平板存储设置里打开 USB web interface，再拔线重试。")
         case "WIFI_IP_INVALID","WLAN_IP_MISMATCH","SSH_ADDRESS_MISMATCH":return Phrase("Check the tablet’s Wi-Fi address.", "请核对平板的 Wi-Fi 地址。")
+        case "SSH_REFUSED" where guided:return Phrase("Check that wireless SSH is enabled. Reconnect USB and use Start Over to enable it.", "请确认已开启无线 SSH。可接回 USB，点「重新检测」，在向导中勾选开启。")
         case "USB_CONNECTED":return Phrase("Unplug USB before starting the sleep test.", "休眠测试需先拔下 USB 线。")
         case "ALREADY_RUNNING":return Phrase("Another sync is running. Wait for it to finish or stop the older script in Terminal.", "旧版同步脚本仍在运行，请先在终端按 Ctrl+C 结束。")
         case "LAN_ACCESS":return Phrase("Allow PaperBridge under System Settings → Privacy & Security → Local Network, then retry.", "请在 Mac 系统设置的「隐私与安全性 → 本地网络」允许纸桥访问局域网，再重试。")
@@ -425,30 +534,37 @@ final class Store:ObservableObject {
         case "KO_IO":return Phrase("Cannot access books. Check the connection and available storage.", "平板未能读写 books。请核对可用空间和连接。")
         case "LIST_TOO_LARGE":return Phrase("Too many library entries to load at once.", "书库条目过多，本次读取未完成。")
         case "BAD_SELECTION":return Phrase("Reload the library and select 1 to 100 documents.", "请刷新书库并选择 1 至 100 份文档。")
-        case "LOCAL_IO":return Phrase("Check local folder permissions and the system Python installation.", "无法读写本地文件或启动组件，请检查目录权限。")
+        case "LOCAL_IO":return Phrase("Check local folder permissions and the app installation.", "无法读写本地文件或启动组件，请检查目录权限。")
         case "SLEEP_UNCERTAIN":return Phrase("Check My files for the test page. It won’t be sent again automatically.", "未确认测试页是否到达，请查看 My files。不会自动重发。")
         default:return Phrase("Check the connection and retry. Error code ", "操作没有完成，请检查连接。错误码 ") + Phrase(verbatim:code)
         }
     }
     func run(_ what:String,automatic:Bool=false,file:String="",folderID:String?=nil) {
-        guard !busy else{return}
+        guard !busy, !guided || (what=="pair" && setupStep == .wireless) else{return}
         if testActive && !["baseline","sleep","sleep_read"].contains(what){return}
         let pairing=what=="pair"
         let addr=pairing ? draftIP.trimmingCharacters(in:.whitespacesAndNewlines):savedIP
-        guard !addr.isEmpty else{page = .settings;alert(explain("WIFI_IP_INVALID"));return}
-        // A Keychain dialog can run a nested event loop. Block timer reentry first.
+        guard !addr.isEmpty || what=="discover" else{page = .settings;alert(explain("WIFI_IP_INVALID"));return}
         busy=true
-        let secret=credentials.resolve(what,draft:password,saved:saved)
+        if what=="discover" {lastLookup=Date();rediscoverAfter=nil}
+        let authAction = what=="discover" && !paired ? "pair" : what
+        credentials.resolveAsync(authAction,draft:password,saved:saved){ [weak self] secret in
+            self?.execute(what,addr:addr,secret:secret,automatic:automatic,file:file,folderID:folderID)
+        }
+    }
+    private func execute(_ what:String,addr:String,secret:String,automatic:Bool,file:String,folderID:String?) {
+        let pairing=what=="pair" || (what=="discover" && !paired)
         if what != "status" && secret.isEmpty {
             testActive=false;clearSession();page = .settings;headline=Phrase("Waiting for access", "等待授权")
+            if guided {setupStep = .trust}
             alert(explain("NO_PASSWORD"));busy=false;return
         }
-        let mode=pairing ? "verify" : what
+        let mode=what=="pair" ? (guided ? "pair_wireless" : "verify") : what
         let isKO=what.hasPrefix("ko_")
         if isKO {
             koJob=["ko_catalog":Phrase("Loading My files…", "正在读取 My files…"),"ko_ls":Phrase("Loading books…", "正在读取 books…"),"ko_copy":Phrase("Copying originals…", "正在复制原件…"),"ko_ink":Phrase("Rendering PDFs with handwriting…", "正在生成带笔迹的 PDF…"),"ko_send":Phrase("Sending to KOReader…", "正在发送到 KOReader…")][what]
         }
-        let req:[String:Any]=["mode":mode,"ip":addr,"password":secret,"folder":folderID ?? selectedFolder,"ids":Array(isKO ? koSelection : selected),"file":file]
+        let req:[String:Any]=["mode":mode,"ip":addr,"deviceName":deviceName,"password":secret,"folder":folderID ?? selectedFolder,"ids":Array(isKO ? koSelection : selected),"file":file]
         let keep=remember
         if what != "status" {testingNow=true}
         let key=secret
@@ -458,16 +574,33 @@ final class Store:ObservableObject {
                 guard let s=self else{return}
                 defer {s.busy=false;s.testingNow=false;s.koJob=nil}
                 guard let r=result else{
-                    s.nextTry=Date().addingTimeInterval(120);s.bookTry=s.nextTry;if s.testActive {s.testState=Phrase("Test interrupted", "测试中断");s.testInfo=Phrase("The sync engine did not respond. Check the system Python installation.", "本地同步组件没有响应，请检查系统 Python。")};s.testActive=false
-                    s.alert(Phrase("No response from the sync engine. Check that /usr/bin/python3 is available.", "同步组件没有返回结果。请确认系统的 /usr/bin/python3 可用。"))
+                    s.nextTry=Date().addingTimeInterval(120);s.bookTry=s.nextTry;if s.testActive {s.testState=Phrase("Test interrupted", "测试中断");s.testInfo=Phrase("The sync engine did not respond. Check the app installation.", "本地同步组件没有响应，请检查应用是否完整。")};s.testActive=false
+                    s.alert(Phrase("The sync engine did not respond. Check the app installation.", "同步组件没有返回结果，请检查应用是否完整。"))
                     return
                 }
-                s.queueCount=r.waiting;s.held=r.held;s.koCount=r.bookWaiting
+                if what=="discover" && !r.ok && automatic && ["NOT_FOUND","OFFLINE","SSH_TIMEOUT","SSH_REFUSED","SSH_NO_LOGIN_REPLY"].contains(r.error) {
+                    s.rediscoverAfter=Date().addingTimeInterval(180)
+                    return
+                }
+                if what=="discover" && r.ok && r.login, let found=r.address {
+                    s.draftIP=found;s.savedIP=found;prefs.set(found,forKey:"ip")
+                    s.log(Phrase("Verified Wi-Fi address · ","已验证无线地址 · ") + Phrase(verbatim:found),"wifi")
+                    s.needScan=true
+                }
+                if r.ok && r.login, let name=r.deviceName ?? (s.guided ? s.newDeviceName : nil) {
+                    s.deviceName=name;prefs.set(name,forKey:"deviceName")
+                }
+                if r.ok || what=="status" {
+                    s.queueCount=r.waiting;s.held=r.held;s.koCount=r.bookWaiting
+                }
                 var keychainWarning:Phrase?
                 let invalidSession=["AUTH","HOST_KEY","WLAN_IP_MISMATCH","SSH_ADDRESS_MISMATCH"].contains(r.error)
-                if pairing && r.login && !invalidSession {
-                    s.savedIP=addr;s.draftIP=addr;prefs.set(addr,forKey:"ip")
+                if pairing && r.login && !invalidSession && (r.ok || (!s.guided && what=="pair")) {
+                    let verified=r.address ?? addr
+                    s.savedIP=verified;s.draftIP=verified;prefs.set(verified,forKey:"ip")
                     s.password="";s.paired=true
+                    s.guided=false;s.setupStep = .cable;s.trustedUSB=false;s.enableWireless=false
+                    s.fingerprint="";s.setupNotice=nil;s.newDeviceName=nil
                     let outcome=s.credentials.accept(key,keep:keep,saved:s.saved)
                     s.saved=outcome.saved;prefs.set(outcome.saved,forKey:"saved")
                     keychainWarning=outcome.warning
@@ -485,6 +618,7 @@ final class Store:ObservableObject {
                     return
                 }
                 if r.ok {
+                    s.rediscoverAfter=nil
                     if r.connected {s.online=true;s.lastSuccess=Date()}
                     s.issue=false;if r.connected {s.headline=Phrase("Connected", "连接正常")}
                     if isKO {
@@ -545,7 +679,11 @@ final class Store:ObservableObject {
                     s.online=false;s.headline=Phrase("Waiting to connect", "等待连接")
                     let reason=s.explain(r.error)
                     if invalidSession {
-                        s.clearSession();s.page = .settings
+                        s.clearSession();s.page = .settings;s.rediscoverAfter=nil
+                        if s.guided {s.setupStep = .cable;s.enableWireless=false;s.trustedUSB=false;s.fingerprint=""}
+                    } else if s.paired && !s.testActive && !s.guided && !pairing &&
+                                ["OFFLINE","SSH_REFUSED","SSH_NO_LOGIN_REPLY","SSH_TIMEOUT","SSH_DISCONNECTED","NOT_FOUND"].contains(r.error) {
+                        s.rediscoverAfter=max(Date(),s.lastLookup.addingTimeInterval(180))
                     }
                     if s.testActive {
                         s.testActive=false

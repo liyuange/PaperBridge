@@ -1,6 +1,6 @@
 # PaperBridge · 纸桥
 
-[中文使用指南](docs/guide.zh-CN.md) · [Build](#build-on-a-mac) · [Pair your tablet](#pair-your-tablet) · [Security](SECURITY.md)
+[Download for Mac](https://github.com/liyuange/PaperBridge/releases/latest) · [中文使用指南](docs/guide.zh-CN.md) · [Build](#build-on-a-mac) · [Pair your tablet](#pair-your-tablet) · [Security](SECURITY.md)
 
 Send a PDF from your Mac to **reMarkable 2**, write on it, then bring the annotated PDF back over Wi-Fi. PaperBridge is a native macOS menu bar app. Transfers run over your local network without a Connect subscription.
 
@@ -24,9 +24,15 @@ You can also copy a book from **My files** into **KOReader** by title. For a PDF
 
 The Mac keeps the original. Each changed export becomes a separate snapshot. Deletions do not propagate, and KOReader highlights do not merge back into My files. Content in My files may still sync through the tablet’s own cloud account.
 
-## Requirements
+## Install on a Mac
 
-- Apple Silicon Mac running macOS 14 or later, with Xcode Command Line Tools, `/usr/bin/python3` (3.9+) and OpenSSH. All Python modules use the standard library.
+[Download the Apple Silicon DMG and its SHA-256 checksum](https://github.com/liyuange/PaperBridge/releases/latest). Quit any running copy with **⌘Q**. Open the disk image, drag **PaperBridge** into **Applications**, eject the image and open the installed copy. The DMG includes the sync engine and its Python runtime. No developer tools are required to run it.
+
+This is an independent, ad hoc signed build without Apple notarization. macOS may block it on first launch. Check the source and checksum before opening it. You can also [build locally](#build-on-a-mac). An upgrade may prompt for Keychain access again.
+
+### Requirements
+
+- Apple Silicon Mac running macOS 14 or later with the built-in OpenSSH tools.
 - reMarkable 2, a USB data cable for initial pairing, and a trusted private Wi-Fi network. The tablet needs wireless SSH. Native library functions also need its USB web interface to stay reachable.
 - Optional [KOReader](https://github.com/koreader/koreader) installation and an existing directory at `/home/root/books`. The app does not install software on the tablet.
 
@@ -34,7 +40,7 @@ The Mac keeps the original. Each changed export becomes a separate snapshot. Del
 
 ## Build on a Mac
 
-If the command line tools are missing, run `xcode-select --install` and complete the installer. Then run these commands in Terminal.
+The lightweight source build uses Swift and `/usr/bin/python3` (3.9+) from Xcode Command Line Tools. If the command line tools are missing, run `xcode-select --install` and complete the installer. Then run these commands in Terminal.
 
 ```sh
 git clone https://github.com/liyuange/PaperBridge.git
@@ -46,6 +52,23 @@ open build/PaperBridge.app
 The script compiles Swift, renders the icon from source, bundles the Python engine and verifies the local signature. The app is ad hoc signed and has no Apple notarization. The generated app and local ZIP stay in `build/`. No package manager or hosted service is required.
 
 ## Pair your tablet
+
+If you already use PaperBridge, keep your current pairing. On a new Mac the setup assistant opens automatically. You can reopen it under **Connection → USB Setup**.
+
+1. **USB cable.** Unlock your reMarkable 2, connect it directly with a USB data cable and join the same private Wi-Fi on both devices. Click **Detect USB** if you connected the cable after launch.
+2. **Identity.** Confirm that you recognize the connected tablet and check the displayed fingerprint. Stop if a previous fingerprint differs. Enter the tablet SSH password from **Settings → Help → Copyrights and licenses → GPLv3 Compliance**. Choose **Get Wi-Fi Address**. If wireless SSH is off, first tick **Enable wireless SSH on the tablet**, then **Enable and Get Address**. This persistent setting lets other devices on your network attempt a root login. Use it only on trusted networks.
+3. **Wi-Fi.** With the cable still attached, enable **USB web interface** in the tablet’s Storage settings. Close any browser tab showing the USB library, unplug the cable and click **Verify over Wi-Fi**. PaperBridge checks the same host key and reads the library. The verification itself uploads nothing. The optional Keychain setting remembers the password on this Mac.
+
+![USB Setup detects a directly connected reMarkable before asking for its password](docs/setup.png)
+
+### If the address changes
+
+Use **Connection → Find Tablet**. After a connectivity failure, PaperBridge can also look up the paired tablet’s local hostname automatically. It only tries a unique private IPv4 address and verifies the SSH identity, wireless address and library before updating the saved address. It never scans a subnet. You can turn this lookup off in Connection. If the tablet does not advertise its name, reconnect the cable and use **USB Setup**, or enter the new address manually. A changed host key stops the connection.
+
+<details>
+<summary>Manual pairing with Terminal</summary>
+
+Choose **Manual Settings** in the assistant to enter an address directly.
 
 1. Wake and unlock the tablet. Connect it directly to the Mac over USB. Find the **tablet SSH password** under **Settings → Help → Copyrights and licenses → GPLv3 Compliance**.
 2. In Terminal, run `ssh -F /dev/null root@10.11.99.1`. Verify the connected device and host fingerprint before accepting the key. Enter the tablet password when prompted. After login, type `exit`. **Stop on any host key mismatch.** PaperBridge checks the USB key again over Wi-Fi.
@@ -59,7 +82,22 @@ The script compiles Swift, renders the icon from source, bundles the Python engi
 4. Enable **USB web interface** in the tablet's Storage settings. Check that [the USB library](http://10.11.99.1) loads, close that browser page, then unplug USB. Keep the tablet awake for the first transfer.
 5. In **Connection**, enter the tablet's Wi-Fi IPv4 address and SSH password. Click **Connect**. The optional Keychain setting saves the password on this Mac. A successful Keychain read is reused during the current session. Quit with **⌘Q** to end the session.
 
-To switch off wireless SSH later, reconnect over USB and run `ssh -F /dev/null -o StrictHostKeyChecking=yes root@10.11.99.1 rm-ssh-over-wlan off`. Quitting PaperBridge does not change the tablet’s network settings. See the [community SSH guide](https://remarkable.guide/guide/access/ssh.html) and [reMarkable's file transfer documentation](https://support.remarkable.com/articles/Knowledge/Importing-and-exporting-files) for background.
+</details>
+
+### Turn off wireless SSH
+
+Quitting PaperBridge leaves wireless SSH enabled. Reconnect the tablet directly over USB and use the same trust record you paired with.
+
+```sh
+pin="$HOME/Library/Application Support/rM2-PDF-Sync/tablet_known_hosts"
+if [ -f "$pin" ]; then
+    ssh -F /dev/null -o StrictHostKeyChecking=yes -o 'UserKnownHostsFile="~/Library/Application Support/rM2-PDF-Sync/tablet_known_hosts"' -o GlobalKnownHostsFile=/dev/null root@10.11.99.1 rm-ssh-over-wlan off
+else
+    ssh -F /dev/null -o StrictHostKeyChecking=yes root@10.11.99.1 rm-ssh-over-wlan off
+fi
+```
+
+See the [community SSH guide](https://remarkable.guide/guide/access/ssh.html) and [reMarkable's file transfer documentation](https://support.remarkable.com/articles/Knowledge/Importing-and-exporting-files) for background.
 
 ## Try a round trip
 
@@ -89,8 +127,8 @@ Unplug USB and leave the tablet awake. In **Sleep Test**, click **Start 75-Secon
 ./tests/smoke.sh
 ```
 
-The offline tests use simulated credentials, a temporary library and local fixtures. They exercise duplicate handling, lost upload receipts, file integrity, annotation exports, Keychain reuse and language switching. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map.
+The offline tests use simulated credentials, a temporary library and local fixtures. They exercise duplicate handling, lost upload receipts, file integrity, annotation exports, Keychain reuse, language switching, USB pairing and address discovery. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map.
 
 ## License
 
-[MIT](LICENSE). PaperBridge is an independent community project with no affiliation with reMarkable or KOReader. Both names belong to their respective owners.
+[MIT](LICENSE) covers the PaperBridge source. The DMG includes a CPython runtime from [python-build-standalone](https://github.com/astral-sh/python-build-standalone) and a [PyInstaller](https://pyinstaller.org/) bootloader. Third-party notices are included in `Contents/Resources/Notices`. PaperBridge is an independent community project with no affiliation with reMarkable or KOReader. Both names belong to their respective owners.

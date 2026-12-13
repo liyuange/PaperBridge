@@ -4,6 +4,12 @@
 
 以下步骤在 reMarkable 2 固件 `3.29.1.0` 上验证过。其他版本的菜单、无线 SSH 和拔线后的书库服务可能不同。
 
+## 安装
+
+在 [GitHub Releases](https://github.com/liyuange/PaperBridge/releases/latest) 下载适用于 Apple 芯片的 DMG 和校验文件。需要 macOS 14 或更高版本。升级前先按 ⌘Q 退出旧版。打开磁盘映像，把纸桥拖进「应用程序」，推出映像后打开安装好的纸桥。安装包内置运行环境，无需另装 Python 或开发工具。
+
+当前版本使用本地签名，未通过 Apple 公证。首次打开时 macOS 可能会拦截，请先核对来源及 SHA-256 校验值。已有的配对可以继续使用，升级后可能需要再次确认钥匙串授权。
+
 ## 从源码构建
 
 适用于 Apple Silicon Mac，系统需为 macOS 14 或更新版本。若尚未安装 Xcode Command Line Tools，在终端运行 `xcode-select --install` 并完成安装。然后运行以下命令。
@@ -15,7 +21,7 @@ cd PaperBridge
 open build/PaperBridge.app
 ```
 
-构建会生成图标并在本机签名，未做 Apple 公证。应用运行依赖 `/usr/bin/python3` 和系统 SSH，无需安装第三方 Python 包。
+构建会生成图标并在本机签名，未做 Apple 公证。此方式构建的应用依赖 `/usr/bin/python3` 和系统 SSH，无需安装第三方 Python 包。
 
 ## 切换界面语言
 
@@ -24,6 +30,20 @@ open build/PaperBridge.app
 首次打开时，如果 Mac 的首选语言是中文，纸桥会显示简体中文，其他情况默认显示英文。手动选择后，纸桥会记住这台 Mac 上的设置。钥匙串等系统对话框仍跟随 macOS 的语言。
 
 ## 首次连接
+
+第一次打开会显示连接向导，也可从「连接设置 → USB 连接向导」进入。
+
+1. **USB 直连**。让两台设备加入同一可信私人 Wi-Fi，唤醒并解锁平板，用数据线直连 Mac。如果是打开纸桥后才接线，点「检测 USB」。
+2. **核对身份**。确认是自己的设备，若与已知指纹不一致请停止。在平板 Settings → Help → Copyrights and licenses → GPLv3 Compliance 找到 SSH 密码，在纸桥输入并点「读取无线地址」。如果无线 SSH 尚未启用，先勾选「在平板上开启无线 SSH」再点「开启并读取地址」。这项设置持续生效，同一网络中的其他设备可以尝试以 root 登录平板，仅在可信网络开启。
+3. **无线验证**。保持接线，在平板的 Storage 设置中打开 USB web interface，关闭书库网页，拔掉数据线，点「无线验证」。纸桥核对同一台设备的主机密钥并读取书库。验证本身不会上传文档。勾选钥匙串后，验证成功才保存密码。
+
+## 平板地址改变后
+
+在「连接设置」点「查找平板」。连接超时等情况下，纸桥也会自动查询已配对平板的局域网名称。仅当找到唯一的私网 IPv4 地址并通过身份、无线地址及书库验证后，才会更新保存的地址。可在连接设置关闭自动查找。若设备没有广播名称或路由器不支持该功能，可接线使用向导重新读取地址，或手动输入新地址。主机密钥不匹配时请停止。
+
+## 可选的手动配对方式
+
+在向导中点「手动设置」。以下步骤适用于希望自行通过终端完成配对的用户。
 
 ### 1. 用 USB 确认平板身份
 
@@ -121,7 +141,12 @@ Mac 的电子书收件夹是 `~/reMarkable/KOReader`。直接传书只需要无�
 在「连接设置」点「忘记密码」可断开连接并移除纸桥保存的钥匙串记录。这个操作和退出应用都会保留平板的无线 SSH 设置。若不再使用无线传输，接回 USB，在 Mac 终端用下面的命令关闭无线 SSH。
 
 ```sh
-ssh -F /dev/null -o StrictHostKeyChecking=yes root@10.11.99.1 rm-ssh-over-wlan off
+pin="$HOME/Library/Application Support/rM2-PDF-Sync/tablet_known_hosts"
+if [ -f "$pin" ]; then
+    ssh -F /dev/null -o StrictHostKeyChecking=yes -o 'UserKnownHostsFile="~/Library/Application Support/rM2-PDF-Sync/tablet_known_hosts"' -o GlobalKnownHostsFile=/dev/null root@10.11.99.1 rm-ssh-over-wlan off
+else
+    ssh -F /dev/null -o StrictHostKeyChecking=yes root@10.11.99.1 rm-ssh-over-wlan off
+fi
 ```
 
 如不再使用原生网页接口，也可在平板的 Storage 设置中关闭 **USB web interface**。

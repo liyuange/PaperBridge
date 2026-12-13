@@ -43,7 +43,11 @@ import AppKit
         ]
         for lang in InterfaceLanguage.allCases {
             s.language = lang
-            for page in Page.allCases {
+            for (index,page) in (Page.allCases + [.settings,.settings,.settings]).enumerated() {
+                s.guided=index>=Page.allCases.count
+                s.setupStep=index==6 ? .trust:index==7 ? .wireless:.cable
+                s.fingerprint="SHA256:ExampleOnly0123456789NotARealKey01234567890"
+                s.draftIP = s.guided && s.setupStep != .wireless ? "" : s.savedIP
                 s.page = page
                 s.paired = page != .settings
                 s.online = s.paired
@@ -56,7 +60,7 @@ import AppKit
                 bitmap.size = view.bounds.size
                 view.cacheDisplay(in:view.bounds,to:bitmap)
                 let png = bitmap.representation(using:.png,properties:[:])!
-                try png.write(to:URL(fileURLWithPath:"build/\(lang.rawValue)-\(page).png"))
+                try png.write(to:URL(fileURLWithPath:"build/\(lang.rawValue)-\(s.guided ? "setup-"+String(index-4) : String(describing:page)).png"))
             }
         }
     }

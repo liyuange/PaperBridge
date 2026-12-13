@@ -121,7 +121,7 @@ def _command(addr, script):
                    'ServerAliveCountMax=2', 'PreferredAuthentications=password',
                    'NumberOfPasswordPrompts=1', 'BatchMode=no'):
         args.extend(['-o', option])
-    return args + ['root@' + str(ip), 'bash -c ' + shlex.quote(prelude + '\n' + script)]
+    return args + b.host_options() + ['root@' + str(ip), 'bash -c ' + shlex.quote(prelude + '\n' + script)]
 
 
 def _remote(addr, password, script, input=None, timeout=180):

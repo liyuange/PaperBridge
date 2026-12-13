@@ -23,3 +23,22 @@ jobs:
         run: ./build.sh
       - name: Check the package and credential lifecycle
         run: ./tests/smoke.sh
+      - name: Build the standalone Apple Silicon installer
+        if: github.event_name != 'pull_request'
+        run: |
+          ./packaging/runtime.sh
+          ./packaging/freeze.sh
+          ./packaging/dmg.sh --prepared
+      - name: Mount the disk image and check the installed app
+        if: github.event_name != 'pull_request'
+        run: ./tests/mount.sh
+      - name: Keep the verified disk image and checksum
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PaperBridge-arm64
+          path: |
+            build/PaperBridge-*-arm64.dmg
+            build/PaperBridge-*-arm64.dmg.sha256
+          retention-days: 7
+          if-no-files-found: error

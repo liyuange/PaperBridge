@@ -29,6 +29,19 @@ LIMIT = 100_000_000
 class Stop(Exception):
     pass
 
+def pin_file():
+    return STATE / 'tablet_known_hosts'
+
+def host_options():
+    """Use the isolated USB pin when available, otherwise keep legacy pairing."""
+    pin = pin_file()
+    if pin.is_symlink():
+        raise Stop('HOST_KEY')
+    if not pin.exists():
+        return []
+    return ['-o', 'UserKnownHostsFile="~/Library/Application Support/rM2-PDF-Sync/tablet_known_hosts"',
+            '-o', 'GlobalKnownHostsFile=/dev/null']
+
 def event(code, message=''):
     pass
 
@@ -72,6 +85,7 @@ if ! ip -4 addr show wlan0 | grep -Fq 'inet WIFI_IP/'; then
     echo WLAN_IP_MISMATCH
     exit 1
 fi
+printf 'PB_NAME=%s\n' "$(hostname)"
 while read -r action; do
     if [ "$action" = "HTTP_STATUS" ]; then
         if ! ip -4 addr show | grep -q "inet 10[.]11[.]99[.]1/"; then
@@ -114,6 +128,7 @@ class Connection:
                     '-o','NumberOfPasswordPrompts=1','-o','PreferredAuthentications=password','-o','BatchMode=no','-o','ServerAliveInterval=15',
                     '-o','ServerAliveCountMax=2','-L',self.sock+':'+USB+':80',
                     'root@'+self.addr,CHECK.replace('WIFI_IP',self.addr)]
+            args[-2:-2] = host_options()
             p = self.proc = sp.Popen(args, env=self.env, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, bufsize=0)
             reader=threading.Thread(target=ssh_messages,args=(p.stderr,self.errors),daemon=True)
             reader.start()
@@ -146,6 +161,9 @@ class Connection:
                 if not line:
                     raise Stop('SSH_DISCONNECTED' if self.logged_in else 'SSH_NO_LOGIN_REPLY')
                 answer = line.strip()
+                if self.logged_in and re.fullmatch(rb'PB_NAME=[a-zA-Z0-9-]{1,63}', answer):
+                    self.device_name = answer[8:].decode('ascii')
+                    continue
                 if answer == b'RM2_LOGIN_OK':
                     self.logged_in = True
                     event('SSH_LOGIN_OK','')

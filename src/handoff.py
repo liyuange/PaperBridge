@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import select
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -46,7 +47,7 @@ def auth_env(password):
     if len(payload) > 510:
         raise ValueError('Password too long')
     payload.append(10)
-    helper = Path(__file__).resolve().with_name('askpass')
+    helper = Path(sys.executable) if getattr(sys, 'frozen', False) else Path(__file__).resolve().with_name('askpass')
     if not helper.is_file() or not os.access(helper, os.X_OK):
         raise RuntimeError('Missing SSH_ASKPASS helper')
     with tempfile.TemporaryDirectory(prefix='pb-', dir='/tmp') as name:

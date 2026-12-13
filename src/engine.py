@@ -2,9 +2,14 @@
 import contextlib, fcntl, hashlib, ipaddress, json, os, re, sqlite3, subprocess, sys, time
 from pathlib import Path
 sys.dont_write_bytecode=True
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+if getattr(sys, 'frozen', False):
+    if len(sys.argv) != 1:
+        from askpass_main import respond
+        sys.exit(respond())
+else:
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bridge_core as b
-import handoff, return_pdf, ko_tasks
+import handoff, return_pdf, ko_tasks, discovery
 Stop=b.Stop
 OUTBOX=b.INBOX.parent/'Annotated'
 SAFE_ID=re.compile(r'^[0-9a-fA-F-]{32,36}$')
@@ -94,11 +99,15 @@ def deliver(c,db,mode,req):
 
 def request(req):
     mode=req['mode']
-    if mode not in ko_tasks.MODES and mode not in {'verify','baseline','sleep_read','sleep','status','list','send','retry','pull','fetch','auto_pull','refresh'}:
+    if mode in ('usb_probe', 'usb_setup'):
+        folder(b.STATE)
+        discovery.setup(req, reply)
+        return
+    if mode not in ko_tasks.MODES and mode not in {'discover','pair_wireless','verify','baseline','sleep_read','sleep','status','list','send','retry','pull','fetch','auto_pull','refresh'}:
         raise Stop('BAD_REQUEST')
-    addr=ipaddress.IPv4Address(req.get('ip',''))
-    if not any(addr in ipaddress.ip_network(n) for n in ('192.168.0.0/16','10.0.0.0/8','172.16.0.0/12')) or str(addr).startswith('10.11.99.'):
-        raise Stop('WIFI_IP_INVALID')
+    if mode == 'pair_wireless' and discovery.plugged():
+        raise Stop('UNPLUG')
+    addr = discovery.resolve(req.get('deviceName') or 'remarkable') if mode == 'discover' else discovery.wifi(req.get('ip',''))
     for p in (b.STATE,b.INBOX,OUTBOX):folder(p)
     with (b.STATE/'run.lock').open('a') as lock,contextlib.ExitStack() as context:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -123,6 +132,8 @@ def request(req):
                 with conn.open() as c:
                     c.check(16)
                     reply['login']=True
+                    reply['address']=addr
+                    reply['deviceName']=getattr(c, 'device_name', None)
                     if mode=='list':
                         reply['items']=list_items(c,req.get('folder',''))
                         reply['connected']=True

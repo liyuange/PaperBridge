@@ -68,7 +68,7 @@ struct RootView:View {
                         .foregroundColor(s.page==item ? .white:.primary)
                         .background(RoundedRectangle(cornerRadius:9).fill(s.page==item ? jade:.clear))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(!s.paired && item != .settings)
+                }.buttonStyle(.plain).disabled((!s.paired || s.guided) && item != .settings)
             }
             Spacer()
             HStack(spacing:6) {
@@ -127,11 +127,86 @@ struct RootView:View {
         case .test:return t("Check whether a new Wi-Fi connection works while your tablet sleeps.", "断开现有连接后，再用新连接检查休眠收件。")
         }
     }
+    var wizard:some View {
+        let phases = [t("USB cable","USB 直连"),t("Identity","核对身份"),t("Wi-Fi","无线验证")]
+        let step = s.setupStep == .cable ? 0 : s.setupStep == .trust ? 1 : 2
+        return VStack(alignment:.leading,spacing:16) {
+            HStack {
+                Label(t("Set up your tablet", "连接你的平板"),systemImage:"ipad.landscape").font(.title3.bold())
+                Spacer()
+                Button(t("Manual Settings", "手动设置")){s.manualSetup()}.buttonStyle(.link)
+            }
+            HStack(spacing:10) {
+                ForEach(phases.indices,id:\.self){ i in
+                    if i>0 {Rectangle().fill(Color.secondary.opacity(0.25)).frame(height:1)}
+                    HStack(spacing:7) {
+                        Image(systemName:i < step ? "checkmark.circle.fill" : "\(i+1).circle.fill").font(.title2)
+                        Text(phases[i]).font(.headline)
+                    }.foregroundStyle(i<=step ? jade:Color.secondary).fixedSize()
+                }
+            }
+            Divider()
+            switch s.setupStep {
+            case .cable:
+                Image(systemName:"cable.connector").font(.system(size:34)).foregroundStyle(jade)
+                Text(t("Connect your reMarkable 2 by USB", "用数据线连接 reMarkable 2")).font(.headline)
+                Text(t("Unlock the tablet and plug it directly into this Mac. Allow the accessory if prompted. Keep both devices on the same private Wi-Fi.", "唤醒并解锁平板，用 USB 数据线直连 Mac。如有配件提示，请允许连接。两台设备需接入同一个可信的私人 Wi-Fi。"))
+                Text(t("PaperBridge checks the USB connection and reads the tablet’s public SSH fingerprint. No password is sent at this step.", "这一步仅检查 USB 连接并读取平板的 SSH 公钥指纹，不发送密码。")).foregroundStyle(.secondary)
+            case .trust:
+                VStack(alignment:.leading,spacing:5) {
+                    Text(t("USB host fingerprint", "USB 主机密钥指纹")).font(.headline)
+                    Text(verbatim:s.fingerprint).font(.system(.body,design:.monospaced)).textSelection(.enabled)
+                    Text(t("Stop if the device or a previously recorded fingerprint differs.", "若设备不符或与之前记录的指纹不同，请停止。")).foregroundStyle(.secondary)
+                }
+                Toggle(t("I trust this directly connected tablet and its fingerprint.", "我确认是自己的直连平板，并信任此指纹。"),isOn:$s.trustedUSB)
+                SecureField(s.saved ? t("Leave blank to use the saved password","已记住密码，可留空") : t("Tablet SSH password","平板 SSH 密码"),text:$s.password)
+                    .textFieldStyle(.roundedBorder).controlSize(.large).disabled(!s.trustedUSB)
+                Text("Settings → Help → Copyrights and licenses → GPLv3 Compliance").font(.callout).foregroundStyle(.secondary)
+                VStack(alignment:.leading,spacing:5) {
+                    Toggle(t("Enable wireless SSH on the tablet", "在平板上开启无线 SSH"),isOn:$s.enableWireless)
+                    Text(t("Skip if already enabled. This setting persists and lets other devices on the network attempt a root login. Use only on trusted Wi-Fi.", "已开启可跳过。此设置会持续生效，同一网络的其他设备可以尝试以 root 登录平板。仅在可信网络上开启。"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            case .wireless:
+                Label(t("Wi-Fi address · ","无线地址 · ")+s.draftIP,systemImage:"wifi").font(.headline).foregroundStyle(jade)
+                Text(t("1. While still connected by USB, enable USB web interface in Settings → Storage on the tablet.", "1. 保持接线，在平板 Settings → Storage 开启 USB web interface。"))
+                Text(t("2. Close any browser tab showing the tablet library. Unplug the cable and keep the tablet awake.", "2. 关闭显示平板书库的网页，拔掉数据线，让平板保持唤醒。"))
+                Text(t("3. Verify over Wi-Fi. PaperBridge checks the same host key and reads the library without uploading files.", "3. 点击无线验证。纸桥将核对同一设备的主机密钥并读取书库，不上传文件。"))
+                Toggle(t("Save password in Keychain after verification", "验证成功后将密码保存到本机钥匙串"),isOn:$s.remember)
+            }
+            if let notice=s.setupNotice {
+                Text(show(notice)).font(.callout).foregroundStyle(.orange)
+            }
+            HStack {
+                if step>0 {Button(t("Start Over","重新检测")){s.beginSetup()}}
+                Spacer()
+                if s.busy {
+                    ProgressView().controlSize(.small)
+                    Text(t("Checking…","正在检查…")).foregroundStyle(.secondary)
+                }else if step==0 {
+                    Button(t("Detect USB", "检测 USB")){s.usbProbe()}.actionButton()
+                }else if step==1 {
+                    Button(s.enableWireless ? t("Enable and Get Address", "开启并读取地址") : t("Get Wi-Fi Address", "读取无线地址")){s.usbPair()}
+                        .actionButton().disabled(!s.trustedUSB || (s.password.isEmpty && !s.saved && !s.paired))
+                }else {
+                    Button(t("Verify over Wi-Fi","无线验证")){s.run("pair")}.actionButton()
+                }
+            }
+        }.fixedSize(horizontal:false,vertical:true).disabled(s.busy).panel(20)
+    }
     var settings:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14){
+                if s.guided {
+                    wizard
+                }else{
                 VStack(alignment:.leading,spacing:14){
-                    Label("reMarkable 2",systemImage:"wifi").font(.headline)
+                    HStack {
+                        Label("reMarkable 2",systemImage:"wifi").font(.headline)
+                        Spacer()
+                        Button(t("USB Setup", "USB 连接向导")){s.beginSetup()}.disabled(s.busy || s.testActive)
+                        Button(t("Find Tablet", "查找平板")){s.run("discover")}.disabled(s.busy || s.testActive || (!s.paired && !s.saved && s.password.isEmpty))
+                    }
                     Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:10) {
                         GridRow {
                             Text(t("Wi-Fi address", "Wi-Fi 地址")).foregroundStyle(.secondary)
@@ -154,6 +229,8 @@ struct RootView:View {
                     }
                 }.panel()
                 VStack(alignment:.leading,spacing:14) {
+                    option(t("Find tablet after an address change", "地址变更后自动查找平板"),t("Look up its local name after a connection failure. Verify the USB identity before saving the address.", "连接失败时查询平板的局域网名称，核对 USB 身份后才保存新地址。"), $s.discoveryEnabled)
+                    Divider()
                     option(t("Send PDFs automatically", "自动发送新 PDF"),t("Send existing and new PDFs from the top level of ~/reMarkable/Inbox.", "开启后会发送 ~/reMarkable/Inbox 顶层已有及新增的 PDF。"), $s.autoSend)
                     Divider()
                     option(t("Send books automatically", "自动发送电子书"),t("Send existing and new books from the top level of ~/reMarkable/KOReader.", "开启后会发送 ~/reMarkable/KOReader 顶层已有及新增的书籍。"),$s.autoBooks)
@@ -162,6 +239,7 @@ struct RootView:View {
                     Divider()
                     option(t("Open at login", "登录 Mac 时启动"),t("Reopen PaperBridge from the menu bar after closing the window.", "关闭窗口后可从菜单栏再次打开纸桥。"),Binding(get:{s.loginItem},set:{s.setLogin($0)}))
                 }.panel()
+                }
                 Text(t("Use a trusted Wi-Fi network. Your tablet’s cloud sync settings still apply.", "请在可信的局域网使用。传输走本地 Wi-Fi，平板自身的云同步设置仍然生效。"))
                     .foregroundStyle(.secondary).font(.caption)
             }.padding(1)

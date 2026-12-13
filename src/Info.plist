@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>CFBundleIdentifier</key><string>local.paperbridge.rm2</string>
+<key>CFBundleExecutable</key><string>PaperBridge</string>
+<key>CFBundleName</key><string>PaperBridge</string>
+<key>CFBundleDisplayName</key><string>纸桥</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>1.3.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>PaperBridge.icns</string>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSLocalNetworkUsageDescription</key><string>纸桥需要通过本地 Wi-Fi 连接你的 reMarkable 2，发送 PDF、电子书和下载批注。</string>
+</dict></plist>

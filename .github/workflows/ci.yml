@@ -1,0 +1,25 @@
+name: macOS build and tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run offline transport tests
+        run: /usr/bin/python3 -I -B -m unittest discover -s tests -v
+      - name: Build the app and generate its icon
+        run: ./build.sh
+      - name: Check the package and credential lifecycle
+        run: ./tests/smoke.sh

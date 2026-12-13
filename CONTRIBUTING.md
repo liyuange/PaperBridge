@@ -1,0 +1,28 @@
+# Contributing to PaperBridge
+
+Start with [the setup guide](README.md) to see which parts depend on a specific tablet or firmware. The test suite runs on a Mac without a tablet, account or network connection.
+
+## Before opening a pull request
+
+1. Reproduce the issue with a synthetic document or add a failing test under `tests/`.
+2. Keep tablet commands narrowly scoped. Preserve strict host verification, explicit destinations and the rule that an uncertain upload needs human review.
+3. Run the three checks below on Apple Silicon. Note your macOS and Swift versions in the pull request.
+4. Describe any device test separately, including the model, firmware and whether USB was connected. If the change only has offline coverage, say so.
+
+```sh
+/usr/bin/python3 -I -B -m unittest discover -s tests -v
+./build.sh
+./tests/smoke.sh
+```
+
+## Where to work
+
+| Area | Files |
+| --- | --- |
+| Window, menu bar, connection settings and session | `src/main.swift`, `src/Views.swift`, `src/Store.swift` |
+| Request routing, SSH handoff and PDF imports | `src/engine.py`, `src/handoff.py`, `src/askpass`, `src/bridge_core.py` |
+| Annotated PDF snapshots | `src/return_pdf.py` |
+| KOReader jobs, original document packages and rendered copies | `src/ko_tasks.py`, `src/books.py`, `src/shelf.py`, `src/ink.py` |
+| Generated app icon | `art/icon.swift` |
+
+Use fictional addresses, names and content in fixtures. Never attach passwords, host keys, SSH logs, real documents, state databases or screenshots of the tablet's license page. For ordinary bug reports include the visible error, the smallest reproduction and expected result. For security concerns see [SECURITY.md](SECURITY.md).
